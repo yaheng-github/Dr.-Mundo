@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FakeRun Hub</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 顶栏：品牌 + 运行数据 + 帮助 -->
+<header class="topbar">
+  <div class="brand">FakeRun<b>Hub</b><span class="sub">电脑控制手机模拟跑步</span></div>
+  <div class="stats">
+    <div class="stat state"><span>状态</span><b id="st-state">空闲</b></div>
+    <div class="stat"><span>里程</span><b id="st-dist">0 m</b></div>
+    <div class="stat"><span>用时</span><b id="st-time">0:00</b></div>
+    <div class="stat"><span>配速</span><b id="st-pace">--</b></div>
+    <div class="stat"><span>圈数</span><b id="st-laps">0</b></div>
+  </div>
+  <button id="btn-help" class="btn">使用帮助</button>
+</header>
+
+<!-- 操作栏：手机 / 设备 / 速度 / 开始停止 -->
+<section class="toolbar">
+  <div class="field">
+    <label>手机</label>
+    <div class="seg" id="platform-seg">
+      <button data-platform="ios" class="active">iPhone / iPad</button>
+      <button data-platform="android">Android</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <button id="btn-detect" class="btn">检测设备</button>
+    <span id="device-status" class="chip">未检测</span>
+  </div>
+
+  <div class="field">
+    <label for="speed">中心速度</label>
+    <div class="stepper">
+      <button id="speed-dec" class="step" title="减速 0.1 m/s">−</button>
+      <input id="speed" type="number" min="0.3" max="15" step="0.1" value="3.0">
+      <button id="speed-inc" class="step" title="加速 0.1 m/s">+</button>
+      <span class="unit">m/s</span>
+    </div>
+    <span id="pace" class="pace">--</span>
+  </div>
+
+  <div class="field run">
+    <button id="btn-start" class="btn primary big">▶ 开始</button>
+    <button id="btn-stop" class="btn danger big" disabled>■ 停止</button>
+  </div>
+</section>
+
+<!-- 页签 + 底图 -->
+<nav class="tabs">
+  <button data-tab="main" class="active">北邮本部</button>
+  <button data-tab="shahe">北邮沙河</button>
+  <button data-tab="custom">自定义路径</button>
+  <span class="spacer"></span>
+  <span class="label">底图</span>
+  <div class="seg small" id="basemap-seg">
+    <button data-base="esri" class="active">卫星</button>
+    <button data-base="osm">街道</button>
+    <button data-base="amap">高德</button>
+  </div>
+</nav>
+
+<main>
+  <aside id="side">
+    <section class="card">
+      <div class="card-head">
+        <h3 id="route-title">路线</h3>
+        <span id="route-dirty" class="tag" hidden>已修改</span>
+      </div>
+      <div class="metrics">
+        <div><span>控制点</span><b id="route-points">0</b></div>
+        <div><span>一圈</span><b id="route-length">--</b></div>
+      </div>
+      <label class="switch-row">
+        <span>闭合循环（跑完一圈接着跑）</span>
+        <input type="checkbox" id="route-closed" checked>
+      </label>
+      <div class="actions">
+        <button id="btn-save" class="btn primary">保存修改</button>
+        <button id="btn-reset" class="btn">恢复默认</button>
+        <button id="btn-clear" class="btn">清空</button>
+      </div>
+      <p class="hint">拖拽红点改路径 · 点地图加一个点 · 右键红点删除</p>
+    </section>
+
+    <section class="card" id="custom-panel" hidden>
+      <h3>找位置</h3>
+      <div class="row">
+        <input id="search" placeholder="搜索地点，例如 北邮沙河">
+        <button id="btn-search" class="btn">搜索</button>
+      </div>
+      <div class="row">
+        <button id="btn-locate" class="btn">定位我</button>
+        <button id="btn-import" class="btn">导入 KML / TXT</button>
+      </div>
+      <div class="row">
+        <label class="mini-label" for="import-crs">导入文件的坐标系</label>
+        <select id="import-crs">
+          <option value="wgs84">WGS-84（Google Earth / GPX / 通用）</option>
+          <option value="bd09">百度 BD-09</option>
+          <option value="gcj02">高德 GCJ-02</option>
+        </select>
+      </div>
+      <ul id="search-results" class="list"></ul>
+
+      <h3>存到路线库</h3>
+      <div class="row">
+        <input id="custom-name" placeholder="路线名称">
+        <button id="btn-save-as" class="btn primary">保存</button>
+      </div>
+      <ul id="saved-list" class="list"></ul>
+    </section>
+
+    <section class="card log-card">
+      <div class="card-head">
+        <h3>日志</h3>
+        <button id="btn-log-clear" class="btn tiny">清空</button>
+      </div>
+      <div id="log"></div>
+    </section>
+  </aside>
+
+  <div class="map-wrap">
+    <div id="map"></div>
+    <div class="legend">
+      <span><i class="line" style="background:#f5b301"></i>路线</span>
+      <span><i style="background:#e5484d"></i>路径点（可拖拽）</span>
+      <span><i style="background:#2563eb"></i>手机当前位置</span>
+    </div>
+  </div>
+</main>
+
+<div id="help" class="overlay" hidden>
+  <div class="sheet">
+    <button id="btn-help-close" class="close" title="关闭">×</button>
+    <h2>怎么用（三步）</h2>
+    <ol class="steps">
+      <li><b>安装（只做一次）</b>：双击 <code>一键安装.bat</code>，在弹出的窗口里<b>先选一个安装位置</b>，向导会把程序、Python 环境、adb、配置全部装进去（安卓手机插着的话会自动装 App）。</li>
+      <li><b>启动</b>：双击桌面「FakeRun Hub」图标（或安装位置里的 <code>启动.bat</code>），弹出管理员授权点「是」，浏览器会自动打开本页面。</li>
+      <li><b>连手机 → 检测 → 开始</b>：顶部选手机类型，点「检测设备」，显示绿色就绪后选页签、填中心速度、点「开始」。</li>
+    </ol>
+
+    <h2>iPhone / iPad</h2>
+    <ol class="steps">
+      <li>数据线连电脑，手机解锁，弹出「信任此电脑」点<b>信任</b>。</li>
+      <li>手机：设置 → 隐私与安全性 → <b>开发者模式</b> 打开（会要求重启手机并输密码）。</li>
+      <li>Windows 必须装有 iTunes（或 Apple 设备驱动），否则电脑认不出手机。</li>
+      <li>本页顶部选「iPhone / iPad」→ 点「检测设备」。</li>
+    </ol>
+
+    <h2>安卓手机</h2>
+    <ol class="steps">
+      <li>数据线连电脑，手机打开<b>开发者选项 → USB 调试</b>，弹窗点允许。</li>
+      <li>开发者选项 → <b>选择模拟位置信息应用</b> → 选 FakeGPS。</li>
+      <li>给 FakeGPS 授予定位权限（装好 App 后第一次打开会问）。</li>
+      <li>本页顶部选「Android」→ 点「检测设备」。</li>
+    </ol>
+
+    <h2>改路径</h2>
+    <ul class="steps">
+      <li>「北邮本部」「北邮沙河」：拖拽红色路径点即可改路径，点「保存修改」下次还在；「恢复默认」回到标准跑道。</li>
+      <li>「自定义路径」：点地图标点 → 填名字 → 保存到路线库，以后在列表里点一下就能复用。</li>
+      <li>点地图空白处加一个点，右键红点删除一个点。</li>
+    </ul>
+
+    <h2>环境自检</h2>
+    <div class="row"><button id="btn-selfcheck" class="btn primary">跑一次自检</button></div>
+    <ul id="selfcheck" class="list"></ul>
+  </div>
+</div>
+
+<input type="file" id="file-input" accept=".kml,.gpx,.json,.txt" hidden>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

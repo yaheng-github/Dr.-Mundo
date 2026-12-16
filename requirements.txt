@@ -1,0 +1,4 @@
+pymobiledevice3==4.26.3
+PyYAML>=6.0
+fastapi>=0.109
+uvicorn>=0.27

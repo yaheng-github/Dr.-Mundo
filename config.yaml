@@ -1,0 +1,27 @@
+# FakeRun Hub 配置
+# 界面上只暴露"中心速度"，位置/速度的随机扰动幅度在这里调。
+
+server:
+  host: 127.0.0.1
+  port: 8765
+  open_browser: true
+
+run:
+  speed: 3.0            # 中心速度 m/s（3.0 ≈ 5'33"/km）
+  dt:                   # 定位刷新间隔（秒）
+    ios: 0.25
+    android: 0.5
+  jitter_m: 1.2         # 位置随机扰动幅度（米）
+  speed_noise: 0.10     # 速度随机扰动（±10%）
+  accuracy_m: 5.0       # 上报给安卓的定位精度
+  altitude: 45.0        # 上报给安卓的海拔
+
+paths:
+  routes: routes
+  web: web
+  tools: tools
+
+adb: adb                # 安卓用的 adb 可执行文件（可用绝对路径）
+node: node
+ios:
+  tunnel_timeout: 45
