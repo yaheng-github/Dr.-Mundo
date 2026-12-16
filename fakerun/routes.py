@@ -17,15 +17,29 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
+from xml.sax.saxutils import escape
 
 from . import geo
 
 # ---------------------------------------------------------------- 样条 / 采样
+
+MAX_POINTS = 10000
+
+
+def validate_points(points, *, allow_empty=False):
+    if len(points) > MAX_POINTS:
+        raise ValueError(f"路线最多支持 {MAX_POINTS} 个控制点")
+    for lat, lng in points:
+        if not (-90 < lat < 90 and -180 <= lng <= 180):
+            raise ValueError("经纬度无效，请检查坐标顺序（纬度、经度）")
+    if not allow_empty and len(set(points)) < 2:
+        raise ValueError("至少需要两个不同的路径点")
 
 
 def _local_frame(points: list[tuple[float, float]]) -> tuple[float, float, float, float]:
@@ -74,6 +88,7 @@ def _lerp2(a, b, t):
 def densify(control: list[tuple[float, float]], closed: bool, step: float = 1.0):
     """控制点 -> 加密轨迹（每点约 step 米）。少于 3 个点时退化为折线。"""
     pts = [(float(a), float(b)) for a, b in control]
+    validate_points(pts, allow_empty=True)
     if len(pts) < 2:
         return pts
     lat0, lng0, m_lat, m_lng = _local_frame(pts)
@@ -81,9 +96,12 @@ def densify(control: list[tuple[float, float]], closed: bool, step: float = 1.0)
     n = len(loc)
     dense: list[tuple[float, float]] = []
     if n == 2:
-        dense = [loc[0], loc[1]]
+        dense = [loc[0], loc[1], loc[0]] if closed else loc
     else:
         segs = n if closed else n - 1
+        # 远距离误点不能触发数百万次插值，长路线按总长自适应采样。
+        total = sum(math.dist(loc[i], loc[(i + 1) % n]) for i in range(segs))
+        step = max(step, total / 50000)
         for i in range(segs):
             if closed:
                 p0, p1, p2, p3 = loc[(i - 1) % n], loc[i], loc[(i + 1) % n], loc[(i + 2) % n]
@@ -300,12 +318,19 @@ def parse_json(text: str) -> list[tuple[float, float]]:
     data = json.loads(text)
     if isinstance(data, dict):
         data = data.get("control") or data.get("points") or data.get("coordinates") or []
+    if not isinstance(data, list):
+        raise ValueError("JSON 需要坐标数组")
     pts = []
     for item in data:
-        if isinstance(item, dict):
-            pts.append((float(item["lat"]), float(item["lng"])))
-        elif isinstance(item, (list, tuple)) and len(item) >= 2:
-            pts.append((float(item[0]), float(item[1])))
+        try:
+            if isinstance(item, dict):
+                pts.append((float(item["lat"]), float(item["lng"])))
+            elif isinstance(item, list) and len(item) >= 2:
+                pts.append((float(item[0]), float(item[1])))
+            else:
+                raise ValueError("JSON 中有无效坐标")
+        except (KeyError, TypeError, OverflowError) as exc:
+            raise ValueError("JSON 中有无效坐标") from exc
     if not pts:
         raise ValueError("JSON 里没有找到坐标")
     return pts
@@ -332,7 +357,7 @@ def parse_any(filename: str, text: str) -> list[tuple[float, float]]:
 def to_kml(route: Route) -> str:
     pts = route.dense()
     coords = " ".join(f"{lng:.7f},{lat:.7f},0" for lat, lng in pts)
-    name = route.name
+    name = escape(route.name)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n'
@@ -353,7 +378,10 @@ def to_kml(route: Route) -> str:
 def slugify(name: str) -> str:
     norm = unicodedata.normalize("NFKC", name).strip()
     slug = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", norm).strip("-")
-    return slug or f"route-{int(time.time())}"
+    slug = slug[:64] or f"route-{int(time.time())}"
+    if re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", slug):
+        slug = "route-" + slug
+    return slug
 
 
 class RouteStore:
@@ -363,14 +391,16 @@ class RouteStore:
 
     # -- 读写 ---------------------------------------------------------------
     def _load(self, path: Path) -> Route:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        control = [(float(a), float(b)) for a, b in data.get("control", [])]
+        validate_points(control)
         return Route(
-            id=data.get("id") or path.stem,
+            id=path.stem,
             name=data.get("name") or path.stem,
             kind=data.get("kind") or "custom",
-            crs=data.get("crs") or "wgs84",
+            crs=geo.normalize_crs(data.get("crs")),
             closed=bool(data.get("closed", True)),
-            control=[(float(a), float(b)) for a, b in data.get("control", [])],
+            control=control,
             generator=data.get("generator"),
             path=path,
             updated=float(data.get("updated") or path.stat().st_mtime),
@@ -393,8 +423,12 @@ class RouteStore:
         raise KeyError(f"路线不存在: {route_id}")
 
     def save(self, route: Route) -> Route:
+        route.control = [(round(a, 7), round(b, 7)) for a, b in route.control]
+        validate_points(route.control)
         route.id = route.id or slugify(route.name)
         path = self.dir / f"{route.id}.json"
+        if path.parent != self.dir:
+            raise ValueError("路线编号无效")
         route.path = path
         route.updated = time.time()
         route._dense = None
@@ -408,7 +442,13 @@ class RouteStore:
             "generator": route.generator,
             "updated": route.updated,
         }
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(dir=self.dir, delete=False) as f:
+            tmp = Path(f.name)
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
         return route
 
     def delete(self, route_id: str) -> None:
@@ -421,8 +461,14 @@ class RouteStore:
     # -- 新建 ---------------------------------------------------------------
     def create(self, name: str, control: Iterable[tuple[float, float]], closed: bool = True,
                crs: str = "wgs84", kind: str = "custom", route_id: str | None = None) -> Route:
+        base = route_id or slugify(name)
+        route_id = base
+        suffix = 2
+        while (self.dir / f"{route_id}.json").exists():
+            route_id = f"{base}-{suffix}"
+            suffix += 1
         route = Route(
-            id=route_id or slugify(name),
+            id=route_id,
             name=name,
             kind=kind,
             crs=crs,
@@ -432,8 +478,15 @@ class RouteStore:
         return self.save(route)
 
     def import_file(self, filename: str, data: bytes, crs: str = "wgs84", name: str | None = None) -> Route:
-        text = data.decode("utf-8", errors="ignore")
+        text = data.decode("utf-8-sig", errors="ignore")
         pts = parse_any(filename, text)
+        validate_points(pts)
+        if Path(filename).suffix.lower() == ".json":
+            obj = json.loads(text)
+            if isinstance(obj, dict) and "control" in obj:
+                return self.create(name or str(obj.get("name") or Path(filename).stem),
+                                   [geo.to_wgs84(a, b, crs) for a, b in pts],
+                                   closed=bool(obj.get("closed", True)))
         wgs = [geo.to_wgs84(a, b, crs) for a, b in pts]
         closed = len(wgs) > 3 and geo.haversine(wgs[0][0], wgs[0][1], wgs[-1][0], wgs[-1][1]) < 6.0
         if closed:

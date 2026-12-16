@@ -1,8 +1,9 @@
 """核心逻辑自检：python tests/test_core.py"""
 from __future__ import annotations
 
-import math
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,7 +61,13 @@ def test_routes():
     pts = parse_legacy_txt(legacy)
     check("旧版 TXT 解析", len(pts) == 2 and pts[0] == (39.9671, 116.3667), f"{pts}")
 
-    store = RouteStore(ROOT / "routes")
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("bupt-main.json", "bupt-shahe.json"):
+            shutil.copyfile(ROOT / "routes" / name, Path(tmp) / name)
+        check_presets(RouteStore(Path(tmp)))
+
+
+def check_presets(store):
     ids = {r.id for r in store.list()}
     check("两个预设都在", {"bupt-main", "bupt-shahe"} <= ids, f"{ids}")
     main = store.get("bupt-main")

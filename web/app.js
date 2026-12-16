@@ -25,7 +25,6 @@ const S = {
 
 let map, baseLayer, pathLine, trailLine, posMarker;
 let ctrlMarkers = [];
-let previewTimer = null, previewToken = 0;
 
 /* ---------------------------------------------------------------- 工具 */
 
@@ -39,7 +38,10 @@ async function api(path, opts = {}) {
   const res = await fetch(path, init);
   let data = null;
   try { data = await res.json(); } catch (_) { data = null; }
-  if (!res.ok) throw new Error((data && (data.detail || data.message)) || `请求失败（${res.status}）`);
+  if (!res.ok) {
+    const detail = data && (data.detail || data.message);
+    throw new Error(Array.isArray(detail) ? detail.map((x) => x.msg).join('，') : detail || `请求失败（${res.status}）`);
+  }
   return data;
 }
 
@@ -55,8 +57,8 @@ function log(text, isError) {
 
 function paceText(v) {
   if (!v || v <= 0) return '--';
-  const sec = 1000 / v;
-  return `${Math.floor(sec / 60)}'${String(Math.round(sec % 60)).padStart(2, '0')}" /km`;
+  const sec = Math.round(1000 / v);
+  return `${Math.floor(sec / 60)}'${String(sec % 60).padStart(2, '0')}" /km`;
 }
 
 function fmtDist(m) {
@@ -155,6 +157,8 @@ function setBasemap(key) {
   map.setView(D(stored), map.getZoom());
   renderRoute();
   renderTrail();
+  const stats = S.run.stats;
+  if (S.run.state === 'running' && stats?.lat != null) setPosition(stats.lat, stats.lng, true);
 }
 
 /* ---------------------------------------------------------------- 路线渲染 */
@@ -201,20 +205,26 @@ function setPosition(lat, lng, running) {
 }
 
 function schedulePreview() {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(doPreview, 120);
+  const w = S.work[S.tab];
+  clearTimeout(w.previewTimer);
+  const token = w.previewToken = Symbol();
+  w.previewTimer = setTimeout(() => doPreview(w, token), 120);
+  renderSide();
 }
 
-async function doPreview() {
-  const w = S.work[S.tab];
-  const token = ++previewToken;
-  if (w.control.length < 2) { w.path = []; w.length = 0; pathLine.setLatLngs([]); renderSide(); return; }
+async function doPreview(w, token) {
+  if (w.control.length < 2) {
+    w.path = []; w.length = 0;
+    if (w === S.work[S.tab]) { pathLine.setLatLngs([]); renderSide(); }
+    return;
+  }
   try {
     const r = await api('/api/preview', {
       method: 'POST', body: { control: w.control, closed: w.closed },
     });
-    if (token !== previewToken) return;
+    if (token !== w.previewToken) return;
     w.path = r.path; w.length = r.length;
+    if (w !== S.work[S.tab]) return;
     pathLine.setLatLngs(w.path.map(D));
     renderSide();
   } catch (e) { log(e.message, true); }
@@ -261,7 +271,11 @@ function renderSavedList() {
       ev.stopPropagation();
       try {
         await api('/api/routes/' + r.id, { method: 'DELETE' });
-        if (S.work.custom.id === r.id) { S.work.custom.id = null; S.work.custom.name = ''; }
+        if (S.work.custom.id === r.id) {
+          S.work.custom.id = null; S.work.custom.name = ''; S.work.custom.dirty = true;
+          document.getElementById('custom-name').value = '';
+          renderSide();
+        }
         await refreshRoutes();
         log(`已删除路线「${r.name}」`);
       } catch (e) { log(e.message, true); }
@@ -282,9 +296,14 @@ async function refreshRoutes() {
 }
 
 async function loadIntoWork(tab, id, fit) {
-  const data = await api('/api/routes/' + id);
   const w = S.work[tab];
+  const request = w.loadRequest = Symbol();
+  const data = await api('/api/routes/' + encodeURIComponent(id));
+  if (request !== w.loadRequest) return;
+  clearTimeout(w.previewTimer);
+  w.previewToken = null;
   w.id = data.id; w.name = data.name; w.closed = data.closed;
+  if (tab === 'custom') document.getElementById('custom-name').value = w.name;
   w.control = data.control.map((p) => [p[0], p[1]]);
   w.path = data.path; w.length = data.length;
   w.dirty = false; w.loaded = true;
@@ -301,7 +320,6 @@ async function switchTab(tab) {
   const w = S.work[tab];
   if (!w.loaded && w.id) await loadIntoWork(tab, w.id, true);
   else { renderRoute(); if (w.path.length) fitRoute(); }
-  if (tab === 'custom') document.getElementById('custom-name').value = w.name || '';
 }
 
 async function saveWork() {
@@ -340,7 +358,7 @@ function renderTop() {
 function applyStats(stats) {
   S.run.stats = stats || {};
   renderTop();
-  if (stats && stats.lat) {
+  if (stats && stats.lat != null) {
     S.trail.push([stats.lat, stats.lng]);
     if (S.trail.length > 600) S.trail.shift();
     renderTrail();
@@ -353,14 +371,15 @@ function applySnapshot(snap, initial = false) {
   S.run.error = snap.error;
   S.run.device = snap.device;
   S.run.stats = snap.stats || {};
+  document.getElementById('preview-label').hidden = !snap.dry_run;
   if (snap.speed) { S.speed = snap.speed; document.getElementById('speed').value = snap.speed; }
   document.getElementById('pace').textContent = paceText(S.speed);
   // 日志只在首次加载时整体铺一遍；之后一律走 SSE 追加，避免把刚到的日志清掉
   if (initial && snap.logs) { document.getElementById('log').innerHTML = ''; snap.logs.forEach((l) => log(l)); }
   if (snap.error) log(snap.error, true);
   renderTop();
-  if (snap.stats && snap.stats.lat) setPosition(snap.stats.lat, snap.stats.lng, snap.state === 'running');
-  else if (snap.state !== 'running') posMarker.setOpacity(0);
+  if (snap.stats?.lat != null && snap.state === 'running') setPosition(snap.stats.lat, snap.stats.lng, true);
+  else posMarker.setOpacity(0);
 }
 
 async function refreshState(initial = false) {
@@ -577,15 +596,18 @@ function bindUi() {
     } catch (e) { log(e.message, true); }
   });
   document.getElementById('btn-reset').addEventListener('click', async () => {
-    const w = S.work[S.tab];
+    const tab = S.tab;
+    const w = S.work[tab];
     try {
       await api('/api/routes/' + w.id + '/reset', { method: 'POST' });
-      await loadIntoWork(S.tab, w.id, true);
+      await loadIntoWork(tab, w.id, true);
       log('已恢复默认路线');
     } catch (e) { log(e.message, true); }
   });
   document.getElementById('btn-clear').addEventListener('click', () => {
     const w = S.work.custom;
+    clearTimeout(w.previewTimer);
+    w.previewToken = w.loadRequest = null;
     w.control = []; w.path = []; w.length = 0; w.id = null; w.name = ''; w.dirty = true;
     document.getElementById('custom-name').value = '';
     renderRoute();

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from typing import Any
 
 
@@ -31,11 +32,11 @@ def detect_device() -> dict[str, Any]:
     except Exception:
         dev_mode = False
 
-    locked = bool(values.get("PasswordProtected"))
+    with suppress(Exception):
+        lockdown.close()
+    # PasswordProtected 表示设置了锁屏密码，无法用于判断当前是否锁屏。
     major = _version_tuple(version)[0]
     problems = []
-    if locked:
-        problems.append("设备处于锁屏状态，请解锁后重试")
     if major and major < 17:
         problems.append(f"系统版本 {version} 过低，仅支持 iOS 17 及以上")
     if not dev_mode:
@@ -48,7 +49,7 @@ def detect_device() -> dict[str, Any]:
         "udid": values.get("UniqueDeviceID"),
         "version": version,
         "developer_mode": dev_mode,
-        "locked": locked,
+        "locked": None,
         "ready": not problems,
         "problems": problems,
     }

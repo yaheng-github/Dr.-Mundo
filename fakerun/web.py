@@ -7,6 +7,7 @@ import os
 import queue
 import urllib.parse
 import urllib.request
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from .config import config
 from .drivers import AndroidDriver
 from .engine import Engine, EngineError
 from .events import Broker
-from .routes import RouteStore, to_kml
+from .routes import MAX_POINTS, RouteStore, to_kml, validate_points
 
 PLATFORMS = ("ios", "android")
 
@@ -38,7 +39,15 @@ class SpeedBody(BaseModel):
 class RouteBody(BaseModel):
     name: str | None = None
     closed: bool = True
-    control: list[list[float]] = Field(default_factory=list)
+    control: list[tuple[float, float]] = Field(default_factory=list, max_length=MAX_POINTS)
+
+    def checked(self, *, preview=False):
+        try:
+            points = [(round(a, 7), round(b, 7)) for a, b in self.control]
+            validate_points(points, allow_empty=preview)
+            return points
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
 
 def create_app(dry_run: bool = False) -> FastAPI:
@@ -48,7 +57,14 @@ def create_app(dry_run: bool = False) -> FastAPI:
     engine = Engine(store, broker, cfg, dry_run=dry_run)
     web_dir = cfg.resolve("paths.web", "web")
 
-    app = FastAPI(title="FakeRun Hub", version=__version__)
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(engine.shutdown)
+
+    app = FastAPI(title="FakeRun Hub", version=__version__, lifespan=lifespan)
     app.state.engine = engine
     app.state.store = store
     app.state.broker = broker
@@ -93,7 +109,7 @@ def create_app(dry_run: bool = False) -> FastAPI:
 
     # ------------------------------------------------------------ 环境自检
     @app.get("/api/selfcheck")
-    async def selfcheck() -> dict[str, Any]:
+    def selfcheck() -> dict[str, Any]:
         import importlib
         import shutil as _shutil
 
@@ -101,7 +117,8 @@ def create_app(dry_run: bool = False) -> FastAPI:
         from .drivers import resolve_adb
 
         checks = []
-        for mod in ("fastapi", "uvicorn", "yaml", "pymobiledevice3"):
+        for mod in ("fastapi", "uvicorn", "yaml", "python_multipart", "pymobiledevice3.lockdown",
+                    "pymobiledevice3.services.dvt.instruments.location_simulation"):
             try:
                 importlib.import_module(mod)
                 ok, detail = True, "已安装"
@@ -117,7 +134,8 @@ def create_app(dry_run: bool = False) -> FastAPI:
         checks.append({"key": "apk", "label": "安卓 App 安装包", "ok": apk.exists(),
                        "detail": str(apk) if apk.exists() else "未找到 dist/fakegps-debug.apk"})
 
-        web_ok = (cfg.resolve("paths.web", "web") / "vendor" / "leaflet.js").exists()
+        web_ok = all((web_dir / f).is_file() for f in
+                     ("index.html", "app.js", "style.css", "vendor/leaflet.js", "vendor/leaflet.css"))
         checks.append({"key": "web", "label": "前端资源", "ok": web_ok, "detail": ""})
 
         return {"ok": all(c["ok"] for c in checks), "checks": checks}
@@ -155,9 +173,7 @@ def create_app(dry_run: bool = False) -> FastAPI:
             route = store.get(route_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        if len(body.control) < 2:
-            raise HTTPException(400, "至少需要两个路径点")
-        route.control = [(float(a), float(b)) for a, b in body.control]
+        route.control = body.checked()
         route.closed = body.closed
         if body.name:
             route.name = body.name
@@ -167,10 +183,8 @@ def create_app(dry_run: bool = False) -> FastAPI:
 
     @app.post("/api/routes")
     async def create_route(body: RouteBody) -> dict[str, Any]:
-        if len(body.control) < 2:
-            raise HTTPException(400, "至少需要两个路径点")
         name = (body.name or "").strip() or "自定义路线"
-        route = store.create(name, [(float(a), float(b)) for a, b in body.control], closed=body.closed)
+        route = store.create(name, body.checked(), closed=body.closed)
         return route.to_dict()
 
     @app.post("/api/routes/{route_id}/reset")
@@ -186,6 +200,8 @@ def create_app(dry_run: bool = False) -> FastAPI:
 
     @app.delete("/api/routes/{route_id}")
     async def delete_route(route_id: str) -> dict[str, Any]:
+        if engine.using_route(route_id):
+            raise HTTPException(409, "这条路线正在使用，请先停止")
         try:
             store.delete(route_id)
         except KeyError as exc:
@@ -197,7 +213,10 @@ def create_app(dry_run: bool = False) -> FastAPI:
     @app.post("/api/routes/import")
     async def import_route(file: UploadFile = File(...), crs: str = Form("wgs84"),
                            name: str = Form("")) -> dict[str, Any]:
-        data = await file.read()
+        limit = 5 * 1024 * 1024
+        data = await file.read(limit + 1)
+        if len(data) > limit:
+            raise HTTPException(413, "文件大小不能超过 5 MB")
         try:
             route = store.import_file(file.filename or "route.kml", data, crs=crs, name=name or None)
         except ValueError as exc:
@@ -210,11 +229,14 @@ def create_app(dry_run: bool = False) -> FastAPI:
             route = store.get(route_id)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
+        if fmt not in ("kml", "json"):
+            raise HTTPException(400, "仅支持 KML 或 JSON")
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(route.id)}.{fmt}"}
         if fmt == "kml":
             from fastapi.responses import Response
             return Response(to_kml(route), media_type="application/vnd.google-earth.kml+xml",
-                            headers={"Content-Disposition": f'attachment; filename="{route.id}.kml"'})
-        return JSONResponse(route.to_dict())
+                            headers=headers)
+        return JSONResponse(route.to_dict(), headers=headers)
 
     @app.post("/api/preview")
     async def preview(body: RouteBody) -> dict[str, Any]:
@@ -222,7 +244,7 @@ def create_app(dry_run: bool = False) -> FastAPI:
         if len(body.control) < 2:
             return {"path": [], "length": 0.0}
         from .routes import densify
-        pts = [(float(a), float(b)) for a, b in body.control]
+        pts = body.checked(preview=True)
         dense = densify(pts, body.closed, 1.0)
         from . import geo
         return {

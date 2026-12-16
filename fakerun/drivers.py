@@ -25,20 +25,18 @@ from .tunnel import TunnelError, TunnelManager
 
 
 def resolve_adb(cfg) -> str:
-    """adb 路径：配置 > PATH > 项目里自带的 tools/platform-tools。"""
+    """配置的自定义路径优先，默认使用随安装包提供的版本。"""
     adb = str(cfg.get("adb", "adb") or "adb")
     if os.path.isabs(adb) and os.path.exists(adb):
         return adb
     # 相对路径按安装目录解析（安装向导会写 adb: tools/platform-tools/adb.exe）
     if not os.path.isabs(adb) and (ROOT / adb).exists():
         return str(ROOT / adb)
-    if shutil.which(adb):
-        return adb
-    if shutil.which("adb"):
-        return "adb"
     name = "adb.exe" if sys.platform == "win32" else "adb"
     local = ROOT / "tools" / "platform-tools" / name
-    return str(local) if local.exists() else adb
+    if adb not in ("adb", "adb.exe") and shutil.which(adb):
+        return shutil.which(adb)
+    return str(local) if local.is_file() else (shutil.which("adb") or adb)
 
 
 class DriverError(Exception):
@@ -64,6 +62,9 @@ class BaseDriver:
     def close(self) -> None:
         pass
 
+    async def aclose(self) -> None:
+        self.close()
+
 
 # ------------------------------------------------------------------ iOS
 
@@ -75,6 +76,7 @@ class IosDriver(BaseDriver):
         super().__init__(cfg)
         self._tunnel: TunnelManager | None = None
         self._rsd = None
+        self._dvt = None
         self._sim = None
 
     async def connect(self) -> dict[str, Any]:
@@ -99,11 +101,10 @@ class IosDriver(BaseDriver):
         await asyncio.sleep(1.5)
         try:
             await self._rsd.connect()
-            dvt = DvtSecureSocketProxyService(self._rsd)
-            dvt.perform_handshake()
-            self._sim = LocationSimulation(dvt)
+            self._dvt = DvtSecureSocketProxyService(self._rsd)
+            self._dvt.perform_handshake()
+            self._sim = LocationSimulation(self._dvt)
         except Exception as exc:
-            self.close()
             raise DriverError(f"连接 DVT 失败：{exc}") from exc
         return info
 
@@ -114,22 +115,20 @@ class IosDriver(BaseDriver):
 
     def clear(self) -> None:
         if self._sim is not None:
-            try:
-                self._sim.clear()
-            except Exception:
-                pass
+            self._sim.clear()
 
-    def close(self) -> None:
-        if self._tunnel is not None:
-            self._tunnel.stop()
-            self._tunnel = None
-        if self._rsd is not None:
+    async def aclose(self) -> None:
+        try:
+            if self._dvt is not None:
+                self._dvt.close()
+        finally:
             try:
-                self._rsd.close()
-            except Exception:
-                pass
-            self._rsd = None
-        self._sim = None
+                if self._rsd is not None:
+                    await self._rsd.close()
+            finally:
+                if self._tunnel is not None:
+                    self._tunnel.stop()
+                self._sim = self._dvt = self._rsd = self._tunnel = None
 
 
 # ------------------------------------------------------------------ Android
@@ -156,6 +155,8 @@ class AndroidDriver(BaseDriver):
         self._reader: threading.Thread | None = None
         self._sent = 0
         self._acked = 0
+        self._started_service = False
+        self._last_ack = 0.0
         self._tail: list[str] = []
 
     # -- adb 小工具 --------------------------------------------------------
@@ -167,11 +168,18 @@ class AndroidDriver(BaseDriver):
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                                  encoding="utf-8", errors="replace", **kwargs)
-        except FileNotFoundError as exc:
-            raise DriverError(f"找不到 adb（{self.adb}），请安装 Android Platform Tools 或在 config.yaml 里配置路径") from exc
+        except OSError as exc:
+            raise DriverError(f"无法运行 adb（{self.adb}），请检查 Android Platform Tools 或 config.yaml：{exc}") from exc
         except subprocess.TimeoutExpired as exc:
             raise DriverError(f"adb 命令超时：{' '.join(args)}") from exc
-        return (res.stdout or "") + (res.stderr or "")
+        output = (res.stdout or "") + (res.stderr or "")
+        # Android 的 am stopservice 在部分系统上成功时也返回非零状态。
+        stopped = (args[-1] == f"am stopservice -n {self.SERVICE}" and
+                   any(line.strip() in ("Service stopped", "Service not stopped: was not running.")
+                       for line in output.splitlines()))
+        if res.returncode and not stopped:
+            raise DriverError(f"adb 命令失败：{output.strip()}")
+        return output
 
     def _shell_cmd(self, command: str) -> str:
         return self._run("-s", self.serial, "shell", command)
@@ -191,25 +199,28 @@ class AndroidDriver(BaseDriver):
     def probe(self) -> dict[str, Any]:
         """只读探测：给界面上"检测设备"用。"""
         try:
-            text = self._run("devices")
+            return self._probe()
         except DriverError as exc:
             return {"connected": False, "platform": "android", "error": str(exc)}
+
+    def _probe(self) -> dict[str, Any]:
+        text = self._run("devices")
         serials = self._parse_devices(text)
         if not serials:
             return {"connected": False, "platform": "android",
                     "error": "没有检测到安卓设备（请插好 USB、打开 USB 调试并授权）"}
+        if len(serials) > 1:
+            raise DriverError("同时检测到多台安卓设备，请只保留要使用的一台再试")
         serial = serials[0]
         self.serial = serial
         model = self._shell_cmd("getprop ro.product.model").strip()
         version = self._shell_cmd("getprop ro.build.version.release").strip()
         installed = self.PKG in self._shell_cmd(f"pm list packages {self.PKG}")
-        appops = self._shell_cmd(f"appops get {self.PKG} android:mock_location").strip().lower()
+        appops = self._shell_cmd(f"appops get {self.PKG} android:mock_location").strip().lower() if installed else ""
 
         problems = []
-        if len(serials) > 1:
-            problems.append(f"检测到 {len(serials)} 台设备，只会控制第一台（{serial}）")
         if not installed:
-            problems.append(f"手机上没有安装 {self.PKG}（需要用 Android Studio 编译 android/ 工程后安装）")
+            problems.append("未安装 FakeGPS，请连接手机后重新运行一键安装，或安装 dist/fakegps-debug.apk")
         if installed and "allow" not in appops:
             problems.append("未把 App 设为模拟位置应用（开发者选项 → 选择模拟位置信息应用）")
 
@@ -230,13 +241,14 @@ class AndroidDriver(BaseDriver):
         info = await asyncio.to_thread(self.probe)
         if not info.get("connected"):
             raise DriverError(info.get("error") or "没有检测到安卓设备")
-        blocking = [p for p in info.get("problems", []) if not p.startswith("检测到")]
+        blocking = info.get("problems", [])
         if blocking:
             raise DriverError("；".join(blocking))
 
         out = self._shell_cmd(f"am start-foreground-service -n {self.SERVICE}")
         if any(k in out for k in ("Error", "SecurityException", "Permission Denial", "not exported")):
             raise DriverError("无法启动手机的模拟定位服务：手机上装的是旧版 App，需要重新编译安装 android/ 工程")
+        self._started_service = True
         kwargs = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
@@ -251,6 +263,7 @@ class AndroidDriver(BaseDriver):
         running = self._shell_cmd(f"dumpsys activity services {self.PKG}")
         if "LocationMockService" not in running:
             raise DriverError("模拟定位服务没有起来（请确认 App 已获得定位权限，并被设为模拟位置应用）")
+        self._last_ack = time.monotonic()
         return info
 
     def _drain(self) -> None:
@@ -264,8 +277,9 @@ class AndroidDriver(BaseDriver):
                     continue
                 self._tail.append(line)
                 del self._tail[:-20]
-                if "Broadcast" in line:
+                if "Broadcast completed:" in line:
                     self._acked += 1
+                    self._last_ack = time.monotonic()
         except Exception:
             pass
 
@@ -273,10 +287,14 @@ class AndroidDriver(BaseDriver):
                      accuracy: float = 5.0, altitude: float = 0.0) -> None:
         if self._shell is None or self._shell.stdin is None:
             raise DriverError("Android 驱动未连接")
+        if self._shell.poll() is not None:
+            raise DriverError("adb 连接已断开，请检查数据线和手机授权")
         if self._sent - self._acked > 3:
+            if time.monotonic() - self._last_ack > 10:
+                raise DriverError("安卓设备长时间未响应，请检查连接")
             return  # 手机端处理不过来：丢掉这一帧，避免越积越滞后
         cmd = (
-            f"am broadcast -a {self.ACTION_LOCATION} "
+            f"am broadcast -p {self.PKG} -a {self.ACTION_LOCATION} "
             f"--es lat {lat:.7f} --es lng {lng:.7f} --es alt {altitude:.1f} "
             f"--es bea {bearing:.1f} --es speed {speed:.2f} --es acc {accuracy:.1f}\n"
         )
@@ -288,11 +306,9 @@ class AndroidDriver(BaseDriver):
         self._sent += 1
 
     def clear(self) -> None:
-        if self.serial:
-            try:
-                self._shell_cmd(f"am stopservice -n {self.SERVICE}")
-            except Exception:
-                pass
+        if self._started_service:
+            self._shell_cmd(f"am stopservice -n {self.SERVICE}")
+            self._started_service = False
 
     def close(self) -> None:
         proc = self._shell
@@ -312,6 +328,10 @@ class AndroidDriver(BaseDriver):
                 proc.kill()
             except Exception:
                 pass
+        if self._reader:
+            self._reader.join(timeout=2)
+        if proc.stdout:
+            proc.stdout.close()
 
 
 # ------------------------------------------------------------------ 空跑

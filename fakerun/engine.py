@@ -12,7 +12,7 @@ import time
 from collections import deque
 from typing import Any
 
-from .drivers import DriverError, make_driver
+from .drivers import make_driver
 from .events import Broker
 from .routes import Route, RouteStore
 from .walker import RouteWalker, SpeedJitter
@@ -79,6 +79,7 @@ class Engine:
             self._device = None
             self._stats = {}
             self._s = 0.0
+            self._pending_route = None
             self._stop.clear()
             self._set_state(PREPARING)
             self._thread = threading.Thread(target=self._thread_main, name="fakerun-engine", daemon=True)
@@ -91,6 +92,15 @@ class Engine:
             self._set_state(STOPPING)
             self._stop.set()
 
+    def using_route(self, route_id: str) -> bool:
+        with self._lock:
+            return self._state in BUSY and self._route_id == route_id
+
+    def shutdown(self) -> None:
+        self.stop()
+        if self._thread:
+            self._thread.join()
+
     def set_speed(self, speed: float) -> float:
         with self._lock:
             self._speed = self._clamp_speed(speed)
@@ -100,7 +110,7 @@ class Engine:
     def route_updated(self, route: Route) -> None:
         """路线被拖拽/保存后，如果正在跑这条线，下一帧切换到新轨迹。"""
         with self._lock:
-            if self._state == RUNNING and route.id == self._route_id:
+            if self._state in (PREPARING, RUNNING) and route.id == self._route_id:
                 self._pending_route = route
 
     # ------------------------------------------------------------------ 内部
@@ -118,7 +128,7 @@ class Engine:
     def _pace_text(speed: float) -> str:
         if speed <= 0:
             return "--"
-        sec = 1000.0 / speed
+        sec = int(1000.0 / speed + 0.5)
         return f"{int(sec // 60)}'{int(sec % 60):02d}\"/km"
 
     def _log(self, message: str) -> None:
@@ -142,6 +152,8 @@ class Engine:
             asyncio.run(self._main())
         except Exception as exc:  # 兜底
             self._fail(exc)
+        else:
+            self._set_state(IDLE if self._stop.is_set() else FINISHED)
 
     def _fail(self, exc: Exception) -> None:
         with self._lock:
@@ -159,6 +171,8 @@ class Engine:
         accuracy = float(self._cfg.get("run.accuracy_m", 5.0))
         altitude = float(self._cfg.get("run.altitude", 45.0))
         dt = self._cfg.dt_for(platform or "ios")
+        if not math.isfinite(dt) or not 0.05 <= dt <= 60:
+            raise EngineError("定位刷新间隔应在 0.05 到 60 秒之间")
 
         self._walker = RouteWalker(route.dense(), route.closed, jitter_m=jitter, seed=random.random())
         speed_jitter = SpeedJitter(noise, seed=random.random())
@@ -167,32 +181,28 @@ class Engine:
         self._log(f"路线「{route.name}」一圈 {self._walker.total:.0f} m，"
                   f"中心速度 {self._speed:.2f} m/s，位置扰动 ±{jitter} m，速度扰动 ±{noise * 100:.0f}%")
 
+        connected = False
         try:
             info = await driver.connect()
+            connected = True
             with self._lock:
                 self._device = info
+                if self._stop.is_set():
+                    return
+                self._set_state(RUNNING)
             extra = info.get("version") or info.get("serial") or ""
             self._log(f"已连接：{info.get('name')}" + (f"（{extra}）" if extra else ""))
-            self._set_state(RUNNING)
             await self._loop(driver, speed_jitter, dt, accuracy, altitude)
-        except asyncio.CancelledError:
-            raise
-        except DriverError as exc:
-            self._fail(exc)
-        except Exception as exc:
-            self._fail(exc)
         finally:
+            # 直到旧连接完全关闭才允许下次启动。清理失败也要通知用户。
             try:
                 driver.clear()
-                self._log("已停止模拟并恢复真实定位")
+                if connected:
+                    self._log("预览已停止" if self.dry_run else "已停止模拟定位")
             except Exception as exc:
-                self._log(f"恢复定位时出问题：{exc}")
-            driver.close()
-            with self._lock:
-                if self._state not in (ERROR,):
-                    self._state = FINISHED if not self._stop.is_set() else IDLE
-                self._pending_route = None
-            self._broker.publish("state", {"state": self._state, "error": self._error})
+                raise EngineError(f"恢复定位失败，请检查设备：{exc}") from exc
+            finally:
+                await driver.aclose()
 
     async def _loop(self, driver, speed_jitter: SpeedJitter, dt: float,
                     accuracy: float, altitude: float) -> None:
@@ -210,12 +220,10 @@ class Engine:
             if pending is not None:
                 self._walker = RouteWalker(pending.dense(), pending.closed,
                                            jitter_m=self._walker.jitter_m, seed=random.random())
-                with self._lock:
-                    self._s = min(self._s, self._walker.total * 0.999)
                 self._log(f"已切换到修改后的路线（{len(pending.control)} 个控制点）")
 
             now = time.monotonic()
-            step = min(now - last, 1.0)
+            step = min(now - last, max(dt * 2, 1.0))
             last = now
             moving += step
             v = speed * speed_jitter.factor(moving)
@@ -248,7 +256,7 @@ class Engine:
             next_tick += dt
             delay = next_tick - time.monotonic()
             if delay > 0:
-                await asyncio.sleep(delay)
+                await asyncio.to_thread(self._stop.wait, delay)
             else:
                 next_tick = time.monotonic()
         self._publish_stats()

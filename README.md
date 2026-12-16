@@ -3,16 +3,16 @@
 电脑控制 **iPhone / 安卓手机** 模拟跑步的可视化工具 —— 插上数据线，在浏览器里拖路径、调速度、点开始。
 （程序内部名字叫 FakeRun Hub，界面上显示的是它。）
 
+**[下载 Windows x64 离线安装包 v1.0.1（69.7 MiB）](https://github.com/yaheng-github/Dr.-Mundo/releases/download/v1.0.1/Dr.-Mundo-v1.0.1-win-x64.zip)** · [更新说明](https://github.com/yaheng-github/Dr.-Mundo/releases/tag/v1.0.1) · [安装与功能验收](docs/安装与功能验收-v1.0.1.md)
+
+完整解压后双击 `一键安装.bat`。离线包已包含 Python 和 adb。GitHub 自动生成的 Source code 压缩包仅含源码，安装时需要联网。
+
 ![主界面](docs/screenshots/01-main.jpg)
 
-## 快速开始（5 分钟）
+## 快速开始（Windows 10 / 11 x64）
 
-**准备**：Windows 10 / 11（64 位）、能联网、电脑上有 Python 3.10 以上（没有的话安装向导会提示你装）
-
-1. **下载** —— 直接下载 **[Dr.-Mundo-v1.0.zip](https://github.com/yaheng-github/Dr.-Mundo/releases/download/v1.0/Dr.-Mundo-v1.0.zip)** 并解压到任意文件夹
-   （也可以点右上角绿色 `Code` → `Download ZIP`，或 `git clone https://github.com/yaheng-github/Dr.-Mundo.git`）
-2. **安装** —— 双击 `一键安装.bat`，在弹出的窗口里**选一个安装位置**（建议 `D:\FakeRunHub`），等向导跑完
-   向导会把程序、独立的 Python 环境、adb、配置全部装进这个文件夹；电脑插着安卓手机的话，会顺手把 App 装上
+1. **完整解压** `Dr.-Mundo-v1.0.1-win-x64.zip`。离线包内含 Python 3.13、依赖和 adb，安装时无需联网。请保留 `payload` 文件夹，不要直接在压缩软件里运行。底图与地点搜索仍需联网。
+2. **安装** —— 双击 `一键安装.bat`，选择一个与解压目录分开的文件夹。取消选择窗口后可以在命令行按回车，使用 `%LOCALAPPDATA%\FakeRunHub`。安装时只连接一台已授权的安卓设备即可自动安装 FakeGPS。
 3. **启动** —— 双击桌面「FakeRun Hub」图标（或安装位置里的 `启动.bat`），管理员授权点「是」，浏览器自动打开
 4. **开跑** —— 顶部选手机 → 点「检测设备」→ 选页签 → 填中心速度 → 点「开始」
 
@@ -37,8 +37,13 @@
 4. 打开一次 FakeGPS，给它「位置」权限
 5. 界面顶部选「Android」→ 点「检测设备」，显示绿色就能开始
 
-> 只想先看看界面、不插手机：启动时加 `--dry-run`（例如 `启动.bat --dry-run`）。
-> 安装位置是自包含的，以后只管那一个文件夹；想换位置就删掉它重新安装。
+> 不连手机时，双击安装目录里的 `预览模式.bat`，无需管理员权限。退出前先点停止，再在命令窗口按 Ctrl+C。
+>
+> **升级**时先退出程序，重新运行解压目录里的向导并选择原安装目录。配置、已有预设修改和自定义路线会保留。移动到其他电脑前请备份 `config.yaml` 和 `routes`。
+>
+> **源码安装**可用 GitHub 的 Code → Download ZIP 或 git clone。源码包不含 `payload`，需联网和 64 位 Python 3.10+（建议 3.13），会创建独立 venv。iOS 依赖安装失败时仍可使用预览和安卓。旧的 v1.0 发布包没有本次修复。
+>
+> **排错**时查看安装窗口最后显示的 `%TEMP%\FakeRun-setup-*.log`。请选较短的可写路径，避免目录嵌套过深。安卓部分若显示警告，请检查 USB 授权与 adb，重新运行向导补装。需要确认环境时，打开界面里的「使用帮助 → 跑一次自检」。
 
 ---
 
@@ -68,7 +73,6 @@
 1. **装驱动**：Windows 上必须装 iTunes（或从 Microsoft Store 装「Apple Devices」），否则电脑认不出 iPhone。
 2. **开开发者模式**（只需一次）：
    手机 `设置 → 隐私与安全性 → 开发者模式` 打开 → 手机会要求**重启** → 重启后输密码确认。
-   （如果这一项没出现，先把手机连上电脑并打开一次 Xcode 之外的工具，或者在「设置 → 通用 → 关于本机」里连点版本号也可以触发开发者选项）
 3. **插线**：数据线连电脑，手机保持**解锁**，弹出「信任此电脑」点 **信任**。
 4. **检测**：界面顶部选「iPhone / iPad」→ 点「检测设备」。
    - 显示绿色「设备名 · 系统版本」= 可以开始
@@ -159,23 +163,38 @@ fakerun/                       后端
 web/                           前端（单页，Leaflet 已内置在 vendor/）
 routes/                        路线库：bupt-main / bupt-shahe 预设 + 你保存的自定义路线
 dist/fakegps-debug.apk         安卓 App 安装包（已把模拟定位服务导出，供电脑拉起）
-android/                       dlut-FakeRun 原工程（改了 Manifest，代码未动）
+android/                       dlut-FakeRun 原工程（仅源码仓库）
 tools/                         原 dlut-FakeRun 的轨迹生成器（track-picker.html + trackgen.js）
+scripts/build_offline.py       Windows 离线包构建脚本
+tests/test_core.py             核心逻辑自检
+tests/test_regression.py       API、设备和安装入口回归测试
+tests/android_e2e.py           安卓端到端自检（需要一台开了 USB 调试的安卓设备）
+```
+
 ### 安装后的目录（你选的那个文件夹）
 
 ```
 <安装位置>\
   启动.bat                 ← 双击启动（会自己申请管理员权限）
   server.py / fakerun / web / routes / dist / tools / scripts / tests
-  venv\                    ← 独立的 Python 环境（不碰系统 Python）
-  tools\platform-tools\   ← adb（下载失败时自动改用电脑里已有的 adb）
+  runtime\ 或 venv\       ← 离线包自带 Python，源码安装使用 venv
+  tools\platform-tools\   ← 离线包自带 adb，源码安装优先复用本机 adb
   config.yaml              ← 速度、扰动幅度、adb 路径等配置
 ```
 
 桌面会多一个「FakeRun Hub」快捷方式，指向安装位置里的 `启动.bat`。
-tests/test_core.py             核心逻辑自检
-tests/android_e2e.py          安卓端到端自检（需要连一台开了 USB 调试的安卓设备）
+
+### 从源码构建离线包
+
+在 Windows x64 上使用新的 Python 3.13 虚拟环境。准备 [Python 官方嵌入包](https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip) 和 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) 目录。脚本会打包该虚拟环境中的依赖，构建前请确保环境仅包含项目依赖。下列路径按实际下载位置调整。
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts\build_offline.py .\python-3.13.12-embed-amd64.zip .\platform-tools
 ```
+
+生成的 ZIP 位于 `dist\`。再次分发前请确认上游代码、APK、SDK 工具和依赖的许可。
 
 ---
 
@@ -227,9 +246,10 @@ cd android
 | --- | --- | --- |
 | 核心逻辑（坐标转换、样条、行走、扰动、引擎） | `python tests/test_core.py` | 全部通过 |
 | 前端（三个页签、拖拽、保存、开始/停止、调速、底图切换、帮助） | 无头浏览器自动化 | 全部通过 |
-| 安卓端到端（adb 拉起服务 → 广播注入 → 停止恢复） | `python tests/android_e2e.py`，Android 15 模拟器 | 8 秒收到 16 个定位点，停止后服务退出、测试定位提供者已移除 |
+| 安卓端到端（adb 拉起服务 → 广播注入 → 停止恢复） | `python tests/android_e2e.py`，Android 15 模拟器 | 运行 8 秒并在中途调速，停止后服务退出、两个测试定位提供者已移除、原授权已恢复 |
+| 回归测试 | `python tests/test_regression.py` | 检查同名保护、中文导出、格式导入、启停、超时和脚本解析 |
 | 安装向导 | 在临时目录完整跑通一遍：选位置 → 复制程序 → 建独立 Python 环境 → adb → 生成启动器/桌面图标 → 给安卓设备装 App；安装后的程序能正常启动并提供界面 | 通过 |
-| iOS 端 | 未做真机验证 | 需要 iPhone + 管理员权限；代码沿用原项目的隧道与 DVT 注入方式 |
+| iOS 端 | 依赖加载、隧道命令与无设备提示 | 未完成真机连接、写入和恢复验证 |
 
 
 ---

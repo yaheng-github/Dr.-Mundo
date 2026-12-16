@@ -1,4 +1,5 @@
+-r requirements-core.txt
 pymobiledevice3==4.26.3
-PyYAML>=6.0
-fastapi>=0.109
-uvicorn>=0.27
+pywin32>=306; sys_platform == "win32"
+click<8.4
+srptools<2

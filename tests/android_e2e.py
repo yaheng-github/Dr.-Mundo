@@ -1,10 +1,7 @@
-"""安卓真机/模拟器端到端自检：python tests/android_e2e.py
-
-需要：一台已连接、已开 USB 调试的安卓设备，且已装 dist/fakegps-debug.apk。
-脚本会临时把 App 设为模拟位置应用、跑 8 秒、再还原。
-"""
+"""单台安卓设备端到端自检。只临时修改模拟位置授权，退出时恢复原值。"""
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
@@ -14,60 +11,71 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from fakerun.config import config
+from fakerun.drivers import AndroidDriver
 from fakerun.engine import Engine
 from fakerun.events import Broker
 from fakerun.routes import RouteStore
 
-PKG = "com.langqi.fakegps"
-
-
-def sh(*args: str) -> str:
-    r = subprocess.run(["adb", *args], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=30)
-    return (r.stdout or "") + (r.stderr or "")
+PKG = AndroidDriver.PKG
 
 
 def main() -> int:
-    print("设备：", sh("devices").strip().splitlines()[-1] if "device" in sh("devices") else "未连接")
-    print("授权模拟位置 + 定位权限 ...")
-    sh("shell", "appops", "set", PKG, "android:mock_location", "allow")
-    sh("shell", "pm", "grant", PKG, "android.permission.ACCESS_FINE_LOCATION")
-    sh("shell", "pm", "grant", PKG, "android.permission.ACCESS_COARSE_LOCATION")
-    sh("logcat", "-c")
-
-    eng = Engine(RouteStore(ROOT / "routes"), Broker(), config(), dry_run=False)
-    eng.start("bupt-main", "android", 3.0)
-    t0 = time.time()
-    while eng.snapshot()["state"] != "running" and time.time() - t0 < 30:
-        time.sleep(0.3)
-    snap = eng.snapshot()
-    if snap["state"] != "running":
-        print("启动失败：", snap["error"])
+    android = AndroidDriver(config())
+    info = android.probe()
+    if not info.get("installed"):
+        print(info.get("error") or info.get("problems"))
         return 1
-    print("已运行，设备：", snap["device"]["name"], snap["device"]["version"])
+    print("设备", info["serial"], info["name"], info["version"])
 
-    time.sleep(8)
-    snap = eng.snapshot()
-    print("统计：", {k: snap["stats"][k] for k in ("distance", "speed", "lat", "lng", "heading")})
+    def sh(*args):
+        return subprocess.check_output([android.adb, "-s", info["serial"], *args],
+                                       encoding="utf-8", errors="replace", timeout=30)
 
-    log = sh("logcat", "-d", "-s", "langqi_log")
-    hits = [l for l in log.splitlines() if "解析到位置" in l]
-    print(f"手机端收到定位点：{len(hits)} 条")
-    if hits:
-        print("  例：", hits[-1].split(": ", 1)[-1][:120])
+    def services():
+        return "LocationMockService" in sh("shell", "dumpsys", "activity", "services", PKG)
 
-    eng.stop()
-    t0 = time.time()
-    while eng.snapshot()["state"] in ("running", "stopping") and time.time() - t0 < 15:
-        time.sleep(0.3)
-    print("停止后状态：", eng.snapshot()["state"])
-    time.sleep(1.0)
-    svc = sh("shell", "dumpsys", "activity", "services", PKG)
-    print("服务是否还在：", "LocationMockService" in svc)
+    def logs():
+        return sh("logcat", "-d", "-v", "epoch", "-s", "langqi_log").splitlines()
 
-    sh("shell", "appops", "set", PKG, "android:mock_location", "deny")
-    print("已还原模拟位置授权")
-    return 0 if hits else 2
+    if services():
+        raise RuntimeError("已有服务在运行，请先停止")
+    if "android.permission.ACCESS_FINE_LOCATION: granted=true" not in sh("shell", "dumpsys", "package", PKG):
+        raise RuntimeError("请先在手机上为 FakeGPS 授予精确位置权限")
+    mode = re.search(r"mock_location:\s*(\w+)", info["mock_location"])
+    original = mode.group(1) if mode else "default"
+    before = set(logs())
+    eng = Engine(RouteStore(ROOT / "routes"), Broker(), config())
+    try:
+        sh("shell", "appops", "set", PKG, "android:mock_location", "allow")
+        eng.start("bupt-main", "android", 3.0)
+        deadline = time.monotonic() + 30
+        while eng.snapshot()["state"] == "preparing" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if eng.snapshot()["state"] != "running":
+            raise RuntimeError(eng.snapshot()["error"] or "启动超时")
+        time.sleep(4)
+        eng.set_speed(4.5)
+        time.sleep(4)
+        snap = eng.snapshot()
+        print("运行统计", snap["stats"])
+        fixes = [line for line in logs() if line not in before and "解析到位置" in line]
+        print("8 秒内收到的定位点", len(fixes))
+        if len(fixes) < 2 or snap["state"] != "running" or snap["stats"]["speed"] < 4:
+            raise RuntimeError(snap["error"] or "定位点或调速检查失败")
+    finally:
+        try:
+            eng.shutdown()
+            time.sleep(1)
+        finally:
+            sh("shell", "appops", "set", PKG, "android:mock_location", original)
+            print("恢复模拟位置授权", original)
+    after = "\n".join(line for line in logs() if line not in before)
+    if eng.snapshot()["state"] != "idle" or services():
+        raise RuntimeError(eng.snapshot()["error"] or "服务未正常停止")
+    if not all(msg in after for msg in ("成功移除网络测试提供者", "成功移除 GPS 测试提供者")):
+        raise RuntimeError("未确认两个测试定位提供者都已移除")
+    print("服务已停止，网络和 GPS 测试提供者均已移除")
+    return 0
 
 
 if __name__ == "__main__":

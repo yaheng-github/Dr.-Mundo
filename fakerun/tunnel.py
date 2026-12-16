@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import queue
 import re
 import subprocess
 import sys
@@ -33,7 +34,7 @@ class TunnelManager:
         self._tail: list[str] = []
 
     def start(self) -> tuple[str, int]:
-        cmd = [self.python, "-m", "pymobiledevice3", "lockdown", "start-tunnel", "--script-mode"]
+        cmd = [self.python, "-s", "-u", "-X", "utf8", "-m", "pymobiledevice3", "lockdown", "start-tunnel", "--script-mode"]
         kwargs = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
@@ -45,16 +46,29 @@ class TunnelManager:
         except FileNotFoundError as exc:
             raise TunnelError(f"找不到 python：{exc}") from exc
 
+        # readline 本身会无限等待。单独持续排空管道，避免超时失效或子进程阻塞。
+        lines = queue.Queue()
+        ready = threading.Event()
+
+        def drain(stream):
+            try:
+                for raw in stream:
+                    if not ready.is_set():
+                        lines.put(raw.strip())
+            finally:
+                lines.put(None)
+
+        threading.Thread(target=drain, args=(self.process.stdout,), daemon=True).start()
         deadline = time.monotonic() + self.timeout
         addr = port = None
         while time.monotonic() < deadline:
-            if self.process.poll() is not None:
+            try:
+                line = lines.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                break
+            if line is None:
+                self.stop()
                 raise TunnelError("隧道进程提前退出：\n" + "\n".join(self._tail[-8:]))
-            line = self.process.stdout.readline()
-            if not line:
-                time.sleep(0.05)
-                continue
-            line = line.strip()
             if not line:
                 continue
             self._tail.append(line)
@@ -70,6 +84,7 @@ class TunnelManager:
             if addr and port:
                 break
 
+        ready.set()
         if not (addr and port):
             self.stop()
             raise TunnelError("隧道建立超时（需要管理员权限，且设备已解锁并信任）")
