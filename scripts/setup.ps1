@@ -129,10 +129,11 @@ try {
         throw '请选择有效磁盘上的独立文件夹，不能直接选盘符。'
     }
     $cmp = [StringComparison]::OrdinalIgnoreCase
-    if (($Target + '\').StartsWith($root + '\', $cmp) -or ($root + '\').StartsWith($Target + '\', $cmp)) {
-        throw '请将安装目录与解压目录分开，两者不能相同或互相包含。'
+    $inPlace = $offline -and $Target -eq $root
+    if (-not $inPlace -and (($Target + '\').StartsWith($root + '\', $cmp) -or ($root + '\').StartsWith($Target + '\', $cmp))) {
+        throw '请选择独立安装目录。离线包也可以直接选择解压目录本身。'
     }
-    if ([IO.Directory]::Exists($Target) -and (Get-ChildItem -LiteralPath $Target -Force | Select-Object -First 1)) {
+    if (-not $inPlace -and [IO.Directory]::Exists($Target) -and (Get-ChildItem -LiteralPath $Target -Force | Select-Object -First 1)) {
         $known = (Test-Path -LiteralPath "$Target\server.py") -and (Test-Path -LiteralPath "$Target\fakerun\engine.py")
         if (-not $known) { throw '该文件夹非空且不是已有的安装目录，请选择一个空文件夹。' }
         if (-not $Force) {
@@ -148,6 +149,9 @@ try {
     Write-Host '[2/5] 准备独立 Python 环境'
     if ($offline) {
         $archive = Join-Path $payload 'runtime.zip'
+        if (-not [IO.File]::Exists($archive) -or -not [IO.File]::Exists("$archive.sha256")) {
+            throw '离线包不完整，缺少 payload 中的运行环境或校验文件。请完整解压 ZIP。'
+        }
         $expected = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
         $sha = [Security.Cryptography.SHA256]::Create()
         $stream = [IO.File]::OpenRead($archive)
@@ -168,14 +172,16 @@ try {
         if (-not (Install-Dependencies $python "$root\requirements.txt")) { Write-Warning 'iOS 依赖未装好，仍可使用预览和安卓。' }
     }
     Write-Host '[3/5] 复制程序并验证启动'
-    foreach ($name in 'server.py','README.md','requirements.txt','requirements-core.txt','LICENSE','一键启动.bat','预览模式.bat','config.yaml') {
-        if ($name -eq 'config.yaml' -and (Test-Path -LiteralPath "$Target\$name")) { continue }
-        Copy-Item -LiteralPath "$root\$name" -Destination "$Target\$name" -Force
+    if (-not $inPlace) {
+        foreach ($name in 'server.py','README.md','requirements.txt','requirements-core.txt','LICENSE','一键启动.bat','预览模式.bat','config.yaml') {
+            if ($name -eq 'config.yaml' -and (Test-Path -LiteralPath "$Target\$name")) { continue }
+            Copy-Item -LiteralPath "$root\$name" -Destination "$Target\$name" -Force
+        }
+        foreach ($name in 'fakerun','web','scripts','tests','tools') { Copy-AppFolder $name }
+        Copy-AppFolder 'routes' -Preserve
+        [IO.Directory]::CreateDirectory("$Target\dist") | Out-Null
+        Copy-Item -LiteralPath "$root\dist\fakegps-debug.apk" -Destination "$Target\dist\fakegps-debug.apk" -Force
     }
-    foreach ($name in 'fakerun','web','scripts','tests','tools') { Copy-AppFolder $name }
-    Copy-AppFolder 'routes' -Preserve
-    [IO.Directory]::CreateDirectory("$Target\dist") | Out-Null
-    Copy-Item -LiteralPath "$root\dist\fakegps-debug.apk" -Destination "$Target\dist\fakegps-debug.apk" -Force
     Copy-Item -LiteralPath "$Target\一键启动.bat" -Destination "$Target\启动.bat" -Force
     Push-Location -LiteralPath $Target
     try {
@@ -214,6 +220,14 @@ try {
             Write-Host "桌面快捷方式已创建 $link"
         } catch { Write-Warning "创建桌面快捷方式失败。$($_.Exception.Message)" }
     }
+    try {
+        $marker = Join-Path $root '.install-dir'
+        if ($inPlace) {
+            if ([IO.File]::Exists($marker)) { [IO.File]::Delete($marker) }
+        } else {
+            [IO.File]::WriteAllText($marker, $Target, [Text.UTF8Encoding]::new($false))
+        }
+    } catch { Write-Warning "无法记录安装位置，请从 $Target\启动.bat 启动。" }
     Write-Host "电脑端安装完成。双击 $Target\启动.bat 启动，或双击 预览模式.bat 体验。" -ForegroundColor Green
     exit 0
 } catch {

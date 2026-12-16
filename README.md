@@ -3,7 +3,7 @@
 电脑控制 **iPhone / 安卓手机** 模拟跑步的可视化工具 —— 插上数据线，在浏览器里拖路径、调速度、点开始。
 （程序内部名字叫 FakeRun Hub，界面上显示的是它。）
 
-**[下载 Windows x64 离线安装包 v1.0.1（69.7 MiB）](https://github.com/yaheng-github/Dr.-Mundo/releases/download/v1.0.1/Dr.-Mundo-v1.0.1-win-x64.zip)** · [更新说明](https://github.com/yaheng-github/Dr.-Mundo/releases/tag/v1.0.1) · [安装与功能验收](docs/安装与功能验收-v1.0.1.md)
+**[下载 Windows x64 离线安装包 v1.0.2（69.7 MiB）](https://github.com/yaheng-github/Dr.-Mundo/releases/download/v1.0.2/Dr.-Mundo-v1.0.2-win-x64.zip)** · [更新说明](https://github.com/yaheng-github/Dr.-Mundo/releases/tag/v1.0.2)
 
 完整解压后双击 `一键安装.bat`。离线包已包含 Python 和 adb。GitHub 自动生成的 Source code 压缩包仅含源码，安装时需要联网。
 
@@ -11,8 +11,8 @@
 
 ## 快速开始（Windows 10 / 11 x64）
 
-1. **完整解压** `Dr.-Mundo-v1.0.1-win-x64.zip`。离线包内含 Python 3.13、依赖和 adb，安装时无需联网。请保留 `payload` 文件夹，不要直接在压缩软件里运行。底图与地点搜索仍需联网。
-2. **安装** —— 双击 `一键安装.bat`，选择一个与解压目录分开的文件夹。取消选择窗口后可以在命令行按回车，使用 `%LOCALAPPDATA%\FakeRunHub`。安装时只连接一台已授权的安卓设备即可自动安装 FakeGPS。
+1. **完整解压** `Dr.-Mundo-v1.0.2-win-x64.zip`。请保留 `payload` 文件夹，不要直接在压缩软件里运行。底图与地点搜索仍需联网。
+2. **安装** —— 双击 `一键安装.bat`，选择安装位置。取消选择窗口后可以在命令行按回车，使用 `%LOCALAPPDATA%\FakeRunHub`。安装时只连接一台已授权的安卓设备即可自动安装 FakeGPS。
 3. **启动** —— 双击桌面「FakeRun Hub」图标（或安装位置里的 `启动.bat`），管理员授权点「是」，浏览器自动打开
 4. **开跑** —— 顶部选手机 → 点「检测设备」→ 选页签 → 填中心速度 → 点「开始」
 
@@ -37,7 +37,11 @@
 4. 打开一次 FakeGPS，给它「位置」权限
 5. 界面顶部选「Android」→ 点「检测设备」，显示绿色就能开始
 
-> 不连手机时，双击安装目录里的 `预览模式.bat`，无需管理员权限。退出前先点停止，再在命令窗口按 Ctrl+C。
+> **直接启动**也可以。首次在离线包里双击 `一键启动.bat` 或 `预览模式.bat` 会在原地准备运行环境，不创建快捷方式、不安装手机 App。此时配置和路线保存在解压目录，请保留整个目录。运行过安装向导后，同一解压目录里的两个入口会使用你选定的安装目录。
+>
+> **v1.0.1 报缺少 uvicorn** 时，已经安装的用户可以直接双击桌面「FakeRun Hub」或安装目录里的 `启动.bat`。如需升级，请下载 v1.0.2 并在安装时选中原安装目录。
+>
+> 不连手机时，双击 `预览模式.bat`，无需管理员权限。退出前先点停止，再在命令窗口按 Ctrl+C。
 >
 > **升级**时先退出程序，重新运行解压目录里的向导并选择原安装目录。配置、已有预设修改和自定义路线会保留。移动到其他电脑前请备份 `config.yaml` 和 `routes`。
 >
@@ -148,7 +152,8 @@
 
 ```
 一键安装.bat                   安装向导入口（选位置 → 全套装进去）
-一键启动.bat                   源码直跑（开发用，普通使用不需要）
+一键启动.bat                   启动已安装的程序，或首次展开离线包的运行环境
+scripts/launch.ps1             选择安装目录与独立 Python 环境
 scripts/setup.ps1              安装向导的实现
 server.py                      服务入口
 config.yaml                    速度、扰动幅度、端口等配置

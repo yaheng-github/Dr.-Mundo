@@ -2,12 +2,7 @@
 setlocal DisableDelayedExpansion
 chcp 65001 >nul
 pushd "%~dp0" || exit /b 1
-set "PY=python"
-if exist ".python-path" set /p PY=<".python-path"
-if defined FAKERUN_PYTHON set "PY=%FAKERUN_PYTHON%"
-if exist "venv\Scripts\python.exe" set "PY=venv\Scripts\python.exe"
-if exist "runtime\python.exe" set "PY=runtime\python.exe"
-"%PY%" -s -X utf8 server.py --elevate %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launch.ps1" %*
 set "rc=%errorlevel%"
 popd
 if not "%rc%"=="0" (
