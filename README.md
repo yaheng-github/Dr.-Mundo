@@ -224,3 +224,20 @@ cd android
 | 安卓端到端（adb 拉起服务 → 广播注入 → 停止恢复） | `python tests/android_e2e.py`，Android 15 模拟器 | 8 秒收到 16 个定位点，停止后服务退出、测试定位提供者已移除 |
 | 安装向导 | 在临时目录完整跑通一遍：选位置 → 复制程序 → 建独立 Python 环境 → adb → 生成启动器/桌面图标 → 给安卓设备装 App；安装后的程序能正常启动并提供界面 | 通过 |
 | iOS 端 | 未做真机验证 | 需要 iPhone + 管理员权限；代码沿用原项目的隧道与 DVT 注入方式 |
+
+
+---
+
+## 12. 来源与授权
+
+本仓库是在两个开源项目基础上合并、改造而成：
+
+| 上游项目 | 作者 | 授权 | 在本仓库中的部分 |
+| --- | --- | --- | --- |
+| [iOSRealRun-cli-18](https://github.com/BiancoChiu/iOSRealRun-cli-18) | BiancoChiu | MPL-2.0 | `fakerun/` 里的 iOS 驱动、坐标转换、行走与抖动思路 |
+| [dlut-FakeRun](https://github.com/LangQi99/dlut-FakeRun) | LangQi99 | **上游未声明授权** | `android/`（App 源码）、`dist/fakegps-debug.apk`（编译产物）、`tools/`（轨迹生成器） |
+
+- 本仓库整体按 **MPL-2.0** 分发，授权全文见根目录 `LICENSE`。
+- ⚠️ `android/`、`dist/`、`tools/` 来自上游未声明授权的项目。公开发布前请确认已获得作者许可；
+  如果不方便公开，可以只保留本仓库自己的部分（`fakerun/`、`web/`、`scripts/`、`routes/`、`tests/`），
+  并去掉安装向导里的安卓 App 安装步骤。
