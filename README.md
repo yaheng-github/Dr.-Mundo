@@ -9,8 +9,8 @@
 
 **准备**：Windows 10 / 11（64 位）、能联网、电脑上有 Python 3.10 以上（没有的话安装向导会提示你装）
 
-1. **下载** —— 点右上角绿色 `Code` → `Download ZIP`，解压到任意文件夹
-   （也可以 `git clone https://github.com/yaheng-github/Dr.-Mundo.git`）
+1. **下载** —— 直接下载 **[Dr.-Mundo-v1.0.zip](https://github.com/yaheng-github/Dr.-Mundo/releases/download/v1.0/Dr.-Mundo-v1.0.zip)** 并解压到任意文件夹
+   （也可以点右上角绿色 `Code` → `Download ZIP`，或 `git clone https://github.com/yaheng-github/Dr.-Mundo.git`）
 2. **安装** —— 双击 `一键安装.bat`，在弹出的窗口里**选一个安装位置**（建议 `D:\FakeRunHub`），等向导跑完
    向导会把程序、独立的 Python 环境、adb、配置全部装进这个文件夹；电脑插着安卓手机的话，会顺手把 App 装上
 3. **启动** —— 双击桌面「FakeRun Hub」图标（或安装位置里的 `启动.bat`），管理员授权点「是」，浏览器自动打开
