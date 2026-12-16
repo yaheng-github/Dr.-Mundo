@@ -44,6 +44,7 @@ public class LocationMockService extends Service {
     static String status = "等待电脑连接";
     static String comparison = "";
     static int points;
+    static boolean gpsOnly;
     static boolean active;
 
     @Override public void onCreate() {
@@ -79,6 +80,7 @@ public class LocationMockService extends Service {
             session = requested;
             active = true;
             points = 0;
+            gpsOnly = false;
             comparison = "";
             status = "正在连接电脑";
             renew();
@@ -177,9 +179,22 @@ public class LocationMockService extends Service {
                 checkAccess();
                 if ("hello".equals(op)) {
                     if (providers.isEmpty()) {
+                        // Never create an extra network provider on GPS-only devices.
+                        // Removing a synthetic provider can race the system fused listener.
+                        java.util.List<String> available = locations.getAllProviders();
+                        gpsOnly = !available.contains(NETWORK);
+                        if (!available.contains(GPS)) {
+                            setResultCode(finishSession("设备缺少 GPS 定位服务") ? 508 : 503);
+                            return;
+                        }
+                        if (gpsOnly && !intent.getBooleanExtra("extended_stats", false)) {
+                            setResultCode(finishSession("仅 GPS 设备请更新电脑端") ? 509 : 503);
+                            return;
+                        }
                         addProvider(GPS);
-                        addProvider(NETWORK);
-                        fusion = new FusionMonitor(locations, intent.getBooleanExtra("observe_fused", true));
+                        if (!gpsOnly) addProvider(NETWORK);
+                        fusion = new FusionMonitor(locations, intent.getBooleanExtra("observe_fused", true),
+                                intent.getBooleanExtra("extended_stats", false));
                     }
                     timeoutMs = Math.min(150000, Math.max(12000, intent.getIntExtra("timeout", 12000)));
                     status = "电脑已连接";
@@ -187,7 +202,7 @@ public class LocationMockService extends Service {
                     setResultCode(201);
                     return;
                 }
-                if (!"point".equals(op) || providers.size() != 2) {
+                if (!"point".equals(op) || fusion == null || providers.size() != (gpsOnly ? 1 : 2)) {
                     setResultCode(400);
                     return;
                 }
@@ -197,22 +212,24 @@ public class LocationMockService extends Service {
                     error = 506;
                     verify(GPS, previous);
                     error = 507;
-                    verify(NETWORK, previous);
+                    if (!gpsOnly) verify(NETWORK, previous);
                 }
                 error = 501;
                 locations.setTestProviderLocation(GPS, point);
-                error = 502;
-                Location network = new Location(point);
-                network.setProvider(NETWORK);
-                locations.setTestProviderLocation(NETWORK, network);
+                if (!gpsOnly) {
+                    error = 502;
+                    Location network = new Location(point);
+                    network.setProvider(NETWORK);
+                    locations.setTestProviderLocation(NETWORK, network);
+                }
                 error = 504;
                 verify(GPS, point);
                 error = 505;
-                verify(NETWORK, point);
+                if (!gpsOnly) verify(NETWORK, point);
                 previous = point;
                 fusion.record(point);
                 comparison = fusion.summary();
-                setResultData(fusion.data());
+                setResultData(fusion.data(gpsOnly));
                 points++;
                 renew();
                 // A successful write call alone does not confirm the cached location.

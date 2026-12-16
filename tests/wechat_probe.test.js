@@ -1,6 +1,6 @@
 // Run without a WeChat account: node tests/wechat_probe.test.js
 const assert = require('node:assert/strict');
-const { Track } = require('../tools/wechat-probe/pages/probe/track');
+const { Track, WindowStats } = require('../tools/wechat-probe/pages/probe/track');
 const fs = require('node:fs');
 const base = __dirname + '/../tools/wechat-probe/pages/probe/';
 const coord = (east, north = 0, accuracy = 5) => ({
@@ -8,6 +8,15 @@ const coord = (east, north = 0, accuracy = 5) => ({
 });
 
 const track = new Track();
+const raw = new WindowStats();
+raw.sample(coord(0), 0);
+raw.sample(coord(7, 0, 12), 5000);
+assert.deepEqual(raw.sample(coord(0), 10000),
+  {step: '7.0', motion: '0.0 米', travel: '14.0', precisionRange: '5–12 米'});
+assert.equal(raw.read(10001).motion, '7.0 米');
+assert.equal(raw.read(16000).motion, '样本不足');
+raw.sample(null, 17000);
+assert.equal(raw.sample(coord(5), 18000).motion, '样本不足');
 for (let i = 0; i <= 500; i++) track.add(coord(4 * i), 1000 * i);
 assert.equal(track.accepted, 501);
 assert.equal(track.points.length, 400);
@@ -76,6 +85,7 @@ page.singleFix();
 page.start();
 assert.equal(pending, undefined);
 assert.equal(single.type, 'gcj02');
+assert.equal(single.isHighAccuracy, false);
 single.success(coord(-250, 0, 7.8));
 assert.match(page.data.single, /8 米/);
 assert.equal(page.data.count, 0);
@@ -93,7 +103,9 @@ function send(point, delay = 1000) {
   tick(delay);
   listener(point);
 }
-send(coord(0));
+send({ ...coord(0), speed: 2.75 });
+assert.equal(page.data.firstDiff, '250.0 米');
+assert.equal(page.data.speed, '2.75 m/s');
 assert.equal(page.data.warning, '');
 assert.equal(page.data.meters, '0.0');
 send(coord(0));
@@ -110,6 +122,8 @@ assert.equal(page.data.count, 9);
 assert.equal(page.data.changed, 5);
 assert.equal(page.data.accepted, 5);
 assert.equal(page.data.meters, '40.0');
+assert.equal(page.data.currentDiff, '250.0 米');
+assert.equal(page.data.speed, '未知');
 assert.equal(page.data.interval, '1000 ms');
 assert.equal(page.data.elapsed, '00:24');
 assert.equal(vertices.length, 5);
@@ -138,6 +152,8 @@ page.onShow();
 assert.match(page.data.permission, /模糊位置/);
 page.start();
 assert.equal(page.data.meters, '0.0');
+assert.equal(page.data.firstDiff, '—');
+assert.equal(page.data.raw.motion, '样本不足');
 assert.equal(vertices.length, 0);
 const lateStart = pending;
 page.onHide();
@@ -163,7 +179,10 @@ pending.fail({errMsg:'未授权'});
 assert.equal(page.data.state,'未授权');
 assert.equal(page.data.active, false);
 assert.equal(timers.size, 0);
+page.changeAccuracy({ detail: { value: true } });
 page.singleFix();
+assert.equal(single.isHighAccuracy, true);
+assert.ok(single.highAccuracyExpireTime > 3000);
 page.onUnload();
 single.success({accuracy: 1});
 assert.equal(page.data.single, '已取消');

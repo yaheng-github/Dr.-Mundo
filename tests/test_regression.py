@@ -160,6 +160,20 @@ class DeviceTests(unittest.TestCase):
                      "listening:1:1:100:-1", "bad:0:0:-2:-1"):
             self.assertIsNone(AndroidDriver._fusion_stats('data="fr1:' + text + '"'))
 
+    def test_extended_fusion_statistics(self):
+        read = AndroidDriver._fusion_stats
+        sample = read('data="fr2:listening:523:523:19:507:520:3007:both"')
+        self.assertFalse(sample["gps_only"])
+        self.assertEqual(sample["marked_matches"], 520)
+        self.assertEqual(sample["displacement_m"], 30.07)
+        self.assertIsNone(read('data="fr2:listening:1:1:0:2:1:-1:gps"')["displacement_m"])
+        self.assertTrue(read('data="fr2:listening:1:1:0:2:1:-1:gps"')["gps_only"])
+        self.assertEqual(read('data="fr2:listening:3:3:0:2:0:0:both"')["displacement_m"], 0)
+        for value in ("fr2:listening:1:1:0:0:2:-1:gps", "fr2:listening:1:1:0:0:1:0:both",
+                      "fr1:listening:1:1:0:0:1:-1", "fr2:passive:0:0:-1:-1",
+                      "fr2:passive:2:0:-1:5:0:-1"):
+            self.assertIsNone(read('data="' + value + '"'))
+
     def test_disable_fused_observation(self):
         drv = self.driver()
         drv.cfg.data["android"]["observe_fused"] = False

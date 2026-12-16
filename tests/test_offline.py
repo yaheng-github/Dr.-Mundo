@@ -1,4 +1,4 @@
-"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.4-win-x64.zip"""
+"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.5-win-x64.zip"""
 from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess

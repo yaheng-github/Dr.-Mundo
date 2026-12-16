@@ -138,6 +138,12 @@ main { flex: 1; display: flex; min-height: 0; }
 #fusion-card { font-variant-numeric: tabular-nums; }
 #fusion-phase { background: var(--accent-weak); color: var(--accent); border-color: #c3d7ff; }
 #fusion-age { color: var(--muted); margin-top: 3px; font-size: 12px; }
+#fusion-motion { line-height: 1.6; white-space: pre-line; }
+#location-compare { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 10px; }
+#location-compare summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+#location-compare label { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; }
+#location-compare select { width: 66%; padding: 5px; }
+#btn-compare { width: 100%; }
 .card h3:not(:first-child) { margin: 14px 0 8px; }
 .tag {
   font-size: 11px; font-weight: 700; padding: 1px 9px; border-radius: 999px;

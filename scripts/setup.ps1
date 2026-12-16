@@ -153,7 +153,12 @@ function Install-AndroidApp([string]$adb) {
     Write-Host "正在给 $serial 安装 FakeGPS ..."
     $result = & $adb -s $serial install -r (Join-Path $Target 'dist\fakegps-debug.apk')
     if ($LASTEXITCODE -or -not ($result -match '^\s*Success\s*$')) { throw "安装 APK 失败。$result" }
-    Write-Host '已安装电脑控制版 FakeGPS。请打开它授予精确位置权限，并在开发者选项中选择它作为模拟位置应用。'
+    $package = & $adb -s $serial shell dumpsys package com.langqi.fakegps
+    if ($LASTEXITCODE -or -not ($package -match '\bversionCode=4\b') -or
+            -not ($package -match '\bversionName=1\.0\.5\s*$')) {
+        throw '未能在手机上确认 FakeGPS v1.0.5，请检查设备连接及手机上的安装提示。'
+    }
+    Write-Host '已安装电脑控制版 FakeGPS v1.0.5。请打开它授予精确位置权限，并在开发者选项中选择它作为模拟位置应用。'
     return $true
 }
 

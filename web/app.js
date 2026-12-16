@@ -345,7 +345,11 @@ async function saveWork() {
 function renderFusion(s) {
   const card = document.getElementById('fusion-card');
   card.hidden = s.confirmed_points == null;
-  if (card.hidden) return;
+  if (card.hidden) {
+    document.getElementById('wx-native').selectedIndex = 0;
+    document.getElementById('wx-mini').selectedIndex = 0;
+    return;
+  }
   const f = s.fusion;
   const active = S.run.state === 'running';
   document.getElementById('fusion-phase').textContent = active ? '本次采样' : '末次采样';
@@ -359,11 +363,39 @@ function renderFusion(s) {
     ? '未收到融合统计，请核对手机端版本'
     : states[f.state] || (f.fixes ? '收到 ' + f.fixes + ' 个新点 · 匹配 ' + f.matches + ' 个'
       : active ? '等待系统回调' : '采样时未收到新点');
-  const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
+  const motion = document.getElementById('fusion-motion');
+  motion.textContent = '';
+  if (f?.state === 'listening') {
+    motion.textContent = f.marked_matches == null ? '手机端未报告模拟标记，请核对版本' :
+      '匹配点中带模拟标记 ' + f.marked_matches + ' 个\n近 10 秒首尾位移 ' +
+      (f.displacement_m == null ? '样本不足' : f.displacement_m.toFixed(1) + ' 米');
+  }
+  const seconds = ms => ms < 1000 ? ms + ' 毫秒' : (ms / 1000).toFixed(1) + ' 秒';
   const age = !f || f.state === 'unsupported' ? '' : f.cache_ms === -2 ? '缓存不可读'
     : f.cache_ms < 0 ? '暂无缓存' : '缓存年龄 ' + seconds(f.cache_ms);
   document.getElementById('fusion-age').textContent =
     age + (f && f.fix_age_ms >= 0 ? ' · 最新点距采样 ' + seconds(f.fix_age_ms) : '');
+}
+
+function saveComparison() {
+  const s = S.run.stats;
+  if (s?.confirmed_points == null) return;
+  const lines = [
+    'FakeRun Hub · Android 定位对照', new Date().toLocaleString(),
+    'Android ' + (s.android_version || '未知') + ' · FakeGPS ' + (s.apk_version || '未知'),
+    '运行时长 ' + fmtTime(s.moving_time || 0) + ' · ' + document.getElementById('ack-label').textContent + ' ' + s.confirmed_points + ' 点',
+    'FakeGPS 融合回调 · ' + document.getElementById('fusion-phase').textContent,
+    ...['fusion-count', 'fusion-motion', 'fusion-age'].map(id => document.getElementById(id).textContent),
+    '微信发送位置（人工观察） ' + document.getElementById('wx-native').value,
+    '微信小程序（人工观察） ' + document.getElementById('wx-mini').value,
+    '程序未读取微信数据。系统匹配不代表其他应用已接收。'
+  ];
+  const url = URL.createObjectURL(new Blob(['\ufeff', lines.filter(Boolean).join('\r\n')], {type:'text/plain;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Android-location-' + Date.now() + '.txt';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function renderTop() {
@@ -378,6 +410,8 @@ function renderTop() {
   document.getElementById('st-pace').textContent = s.pace || '--';
   document.getElementById('st-laps').textContent = s.laps || 0;
   document.getElementById('ack-stat').hidden = s.confirmed_points == null;
+  document.getElementById('ack-label').textContent = s.fusion?.gps_only ? '仅 GPS 回读' :
+    s.fusion?.gps_only === false ? 'GPS / 网络回读' : '手机回读';
   document.getElementById('st-acks').textContent = (s.confirmed_points || 0) + ' 点';
   renderFusion(s);
 }
@@ -460,6 +494,10 @@ async function detectDevice() {
     const problems = d.problems || [];
     chip.className = 'chip ' + (problems.length ? 'bad' : 'ok');
     chip.textContent = `${d.name}${d.version ? ' · ' + d.version : ''}`;
+    if (d.apk_version) log('手机端 FakeGPS ' + d.apk_version);
+    if (d.apk_version_code >= 2 && d.apk_version_code < 4) {
+      log('手机端未提供完整对照统计，升级请运行 v1.0.5 配套安装包', true);
+    }
     problems.forEach((p) => log(p, true));
     if (!problems.length) log(`设备就绪：${d.name}`);
   } catch (e) {
@@ -572,6 +610,13 @@ async function runSelfcheck() {
 }
 
 function bindUi() {
+  for (const id of ['wx-native', 'wx-mini']) {
+    const select = document.getElementById(id);
+    for (const label of ['未核对', '显示实际位置', '跟随测试轨迹', '位置来回切换', '未取得位置', '其他']) {
+      select.add(new Option(label, label));
+    }
+  }
+  document.getElementById('btn-compare').addEventListener('click', saveComparison);
   document.getElementById('btn-help').addEventListener('click', () => {
     document.getElementById('help').hidden = false;
   });

@@ -5,7 +5,7 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" android:padding="28dp">
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="FakeGPS   /   电脑控制     1.0.4" android:textSize="16sp"
+            android:text="FakeGPS   /   电脑控制     1.0.5" android:textSize="16sp"
             android:textColor="?attr/colorPrimary" android:textStyle="bold" />
         <TextView android:id="@+id/status" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="36dp"

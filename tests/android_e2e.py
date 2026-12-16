@@ -78,6 +78,11 @@ def main() -> int:
             fusion = snap["stats"].get("fusion")
             if not fusion or not 0 <= fusion["matches"] <= fusion["fixes"]:
                 raise RuntimeError("未收到有效的融合定位统计")
+            if info["apk_version_code"] >= 4:
+                if not 0 <= fusion["marked_matches"] <= fusion["matches"]:
+                    raise RuntimeError("融合定位模拟标记计数无效")
+                if snap["stats"]["apk_version"] != info["apk_version"]:
+                    raise RuntimeError("采样版本与已连接手机不一致")
             print("系统融合定位", fusion)
         if fixes < 2 or snap["state"] != "running" or snap["stats"]["speed"] < 4:
             raise RuntimeError(snap["error"] or "定位点或调速检查失败")
@@ -91,9 +96,10 @@ def main() -> int:
     after = "\n".join(line for line in logs() if line not in before)
     if eng.snapshot()["state"] != "idle" or services():
         raise RuntimeError(eng.snapshot()["error"] or "服务未正常停止")
-    if not all(msg in after for msg in ("Removed test provider network", "Removed test provider gps")):
-        raise RuntimeError("未确认两个测试定位提供者都已移除")
-    print("服务已停止，网络和 GPS 测试提供者均已移除")
+    expected = ["gps"] if (snap["stats"].get("fusion") or {}).get("gps_only") else ["gps", "network"]
+    if not all("Removed test provider " + name in after for name in expected):
+        raise RuntimeError("未确认本次使用的测试定位提供者都已移除")
+    print("服务已停止，已移除的测试定位提供者", expected)
     return 0
 
 

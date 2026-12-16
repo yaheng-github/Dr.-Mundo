@@ -24,6 +24,11 @@
   <view class="card">
     <view class="heading">回调 {{count}} 次 · 坐标变化 {{changed}} 次</view>
     <view class="detail">相邻间隔 {{interval}} · 水平精度 {{precision}}</view>
+    <view class="detail">相邻距离 {{raw.step}} 米 · 返回速度 {{speed}}</view>
+    <view class="detail">近 10 秒首尾位移 {{raw.motion}} · 累计 {{raw.travel}} 米</view>
+    <view class="detail">近 10 秒精度范围 {{raw.precisionRange}}</view>
+    <view class="detail">与单次取点相距 · 首点 {{firstDiff}}，最新 {{currentDiff}}</view>
+    <view class="detail">以上统计使用原始位置，包含漂移和突跳。</view>
     <view class="detail">轨迹 {{accepted}} 点 · 共 {{segments}} 段</view>
     <view wx:if="{{note}}" class="result">{{note}}</view>
     <view class="detail">略过的点 · 微小或重复 {{skipped.small}}，精度差 {{skipped.imprecise}}，突跳 {{skipped.jump}}，无效 {{skipped.invalid}}</view>
@@ -31,6 +36,10 @@
   <view class="card">
     <view class="heading">单次取点 · 不计入里程</view>
     <view class="detail">{{single}}</view>
+    <view class="detail">取点后 60 秒内开始下一次前台测试，可比较单次与连续定位。</view>
+    <view class="detail">请求高精度（仅单次）
+      <switch checked="{{highAccuracy}}" disabled="{{getting || active || starting}}" bindchange="changeAccuracy" />
+    </view>
     <button class="btn" disabled="{{getting || active || starting}}" bindtap="singleFix">获取一次位置</button>
   </view>
   <view class="detail">仅测试本页收到的位置。离开前台自动停止，重新测试会清空轨迹。本页不保存或上传坐标。</view>

@@ -95,4 +95,38 @@ function draw(ctx, width, height, points) {
   ctx.fill();
 }
 
-module.exports = { Track, accuracy, draw, valid, GAP_MS };
+// Raw samples are separate from the filtered path. Never bridge an invalid fix.
+class WindowStats {
+  constructor() {
+    this.recent = [];
+  }
+
+  sample(p, now) {
+    const previous = this.recent[this.recent.length - 1];
+    if (!valid(p)) this.recent.length = 0;
+    else {
+      const prev = previous && previous.time <= now ? previous : null;
+      if (!prev) this.recent.length = 0;
+      this.recent.push({ latitude: p.latitude, longitude: p.longitude, time: now,
+        total: prev ? prev.total + distance(prev, p) : 0, precision: accuracy(p) });
+    }
+    return this.read(now);
+  }
+
+  read(now) {
+    const points = this.recent;
+    while (points.length && (now - points[0].time > 10000 || points[0].time > now)) points.shift();
+    if (points.length < 2) return { step: '—', motion: '样本不足', travel: '—', precisionRange: '—' };
+    const end = points[points.length - 1];
+    const precisions = points.map(p => p.precision).filter(Number.isFinite);
+    return {
+      step: distance(points[points.length - 2], end).toFixed(1),
+      motion: distance(points[0], end).toFixed(1) + ' 米',
+      travel: (end.total - points[0].total).toFixed(1),
+      precisionRange: precisions.length ? Math.round(Math.min(...precisions)) + '–' +
+        Math.round(Math.max(...precisions)) + ' 米' : '—'
+    };
+  }
+}
+
+module.exports = { Track, WindowStats, distance, accuracy, draw, valid, GAP_MS };

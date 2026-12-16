@@ -1,9 +1,10 @@
-const { Track, accuracy, draw, valid, GAP_MS } = require('./track');
+const { Track, WindowStats, distance, accuracy, draw, valid, GAP_MS } = require('./track');
 
 function emptyStats() {
   return {
     count: 0, changed: 0, accepted: 0, segments: 0, meters: '0.0', elapsed: '00:00',
     interval: '—', precision: '—', note: '', warning: '', error: '',
+    raw: new WindowStats().read(0), speed: '—', firstDiff: '—', currentDiff: '—',
     skipped: { invalid: 0, imprecise: 0, small: 0, jump: 0 }
   };
 }
@@ -20,7 +21,7 @@ function elapsed(ms) {
 
 Page({
   data: Object.assign(emptyStats(), {
-    platform: '', permission: '', single: '未测试', state: '未开始',
+    platform: '', permission: '', single: '未测试', state: '未开始', highAccuracy: false,
     starting: false, active: false, getting: false, canvasError: false
   }),
   onLoad() {
@@ -63,32 +64,51 @@ Page({
   redraw() {
     if (this.ctx) draw(this.ctx, this.width, this.height, this.track ? this.track.points : []);
   },
+  changeAccuracy(event) {
+    if (!this.session && !this.pending) this.setData({ highAccuracy: !!event.detail.value });
+  },
   singleFix() {
     if (this.data.getting || this.data.active || this.data.starting) return;
     const token = this.pending = {};
     const t = Date.now();
+    this.reference = null;
     this.setData({ getting: true, single: '请求中' });
     const finish = single => {
       if (token !== this.pending) return;
+      clearTimeout(token.timer);
       this.pending = null;
       this.permissions();
       this.setData({ single, getting: false });
     };
+    token.timer = setTimeout(() => finish('单次取点超过 20 秒，请核对位置授权'), 20000);
+    const mode = this.data.highAccuracy ? '高精度请求' : '普通请求';
     wx.getLocation({
       type: 'gcj02',
-      success: r => finish('成功 · ' + (Date.now() - t) + ' ms · 精度 ' + precisionText(r)),
+      isHighAccuracy: this.data.highAccuracy,
+      highAccuracyExpireTime: 5000,
+      success: r => {
+        if (token !== this.pending) return;
+        if (!valid(r)) return finish('单次定位没有返回有效坐标');
+        this.reference = { latitude: r.latitude, longitude: r.longitude, time: Date.now() };
+        finish(mode + ' · ' + (Date.now() - t) + ' ms · 精度 ' + precisionText(r));
+      },
       fail: err => finish(err.errMsg || '未取得位置')
     });
   },
   clear() {
     if (this.session || this.pending) return;
-    this.track = null;
+    this.track = this.reference = null;
     this.redraw();
     this.setData(Object.assign(emptyStats(), { state: '未开始', single: '未测试' }));
   },
   start() {
     if (this.session || this.pending) return;
-    const session = this.session = { requested: Date.now() };
+    const session = this.session = { requested: Date.now(), window: new WindowStats() };
+    if (this.reference && session.requested - this.reference.time <= 60000) {
+      session.reference = this.reference;
+    }
+    this.reference = null;
+    session.firstDiff = '—';
     this.track = new Track();
     this.redraw();
     this.setData(Object.assign(emptyStats(), { starting: true, state: '正在启动' }));
@@ -102,10 +122,16 @@ Page({
       const track = this.track;
       const before = track.accepted;
       const note = track.add(point, now);
+      const currentDiff = valid(point) && session.reference ?
+        distance(session.reference, point).toFixed(1) + ' 米' : '—';
+      if (session.firstDiff === '—') session.firstDiff = currentDiff;
       this.setData({
         count: this.data.count + 1, changed: this.data.changed + (moved ? 1 : 0),
         interval: session.last == null ? '—' : (now - session.last) + ' ms',
         precision: valid(point) ? precisionText(point) : '—',
+        raw: session.window.sample(point, now),
+        speed: point && Number.isFinite(point.speed) && point.speed >= 0 ? point.speed.toFixed(2) + ' m/s' : '未知',
+        firstDiff: session.firstDiff, currentDiff,
         state: '已收到位置', note, warning: '', accepted: track.accepted,
         skipped: Object.assign({}, track.skipped), meters: track.meters.toFixed(1), segments: track.segments
       });
@@ -130,7 +156,7 @@ Page({
         warning = this.data.starting ? '启动尚未完成，请检查授权提示' :
           '已有 ' + Math.floor((now - since) / 1000) + ' 秒没有位置回调，静止时也可能出现';
       }
-      this.setData({ elapsed: elapsed(now - session.requested), warning });
+      this.setData({ elapsed: elapsed(now - session.requested), warning, raw: session.window.read(now) });
     }, 1000);
     wx.startLocationUpdate({
       type: 'gcj02',
@@ -152,6 +178,7 @@ Page({
   stop(reason) {
     const running = this.session;
     if (!running && !this.pending) return;
+    if (this.pending) clearTimeout(this.pending.timer);
     this.pending = this.session = this.previous = null;
     clearInterval(this.timer);
     if (this.listener) wx.offLocationChange(this.listener);
@@ -169,6 +196,6 @@ Page({
   onUnload() {
     this.unloaded = true;
     this.stop();
-    this.track = this.ctx = null;
+    this.track = this.ctx = this.reference = null;
   }
 });

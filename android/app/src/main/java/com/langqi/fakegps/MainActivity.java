@@ -21,7 +21,8 @@ public class MainActivity extends AppCompatActivity {
             TextView state = findViewById(R.id.status);
             state.setText(LocationMockService.status);
             TextView count = findViewById(R.id.count);
-            count.setText(getString(R.string.confirmed, LocationMockService.points));
+            count.setText(getString(LocationMockService.gpsOnly ? R.string.confirmed_gps : R.string.confirmed,
+                    LocationMockService.points));
             TextView comparison = findViewById(R.id.comparison);
             comparison.setText(LocationMockService.comparison);
             comparison.setVisibility(LocationMockService.comparison.isEmpty() ? TextView.GONE : TextView.VISIBLE);

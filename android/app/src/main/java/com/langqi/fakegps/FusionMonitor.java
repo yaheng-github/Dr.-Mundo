@@ -22,9 +22,13 @@ final class FusionMonitor {
     private long cacheMs = -1;
     private int fixes;
     private int matches;
+    private int markedMatches;
+    private final boolean extended;
+    private final ArrayDeque<Location> recent = new ArrayDeque<>();
 
-    FusionMonitor(LocationManager manager, boolean observe) {
+    FusionMonitor(LocationManager manager, boolean observe, boolean extended) {
         this.manager = manager;
+        this.extended = extended;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
         try {
             if (!manager.hasProvider(LocationManager.FUSED_PROVIDER)) return;
@@ -62,6 +66,7 @@ final class FusionMonitor {
         return Math.max(0L, (SystemClock.elapsedRealtimeNanos() - nanos) / 1_000_000L);
     }
 
+    @android.annotation.TargetApi(31)
     private void onLocation(Location fix) {
         long ns = fix.getElapsedRealtimeNanos();
         if (listener == null || ns < startedNs || ns <= lastFixNs) return;
@@ -72,15 +77,34 @@ final class FusionMonitor {
                     Math.abs(sent.getLatitude() - fix.getLatitude()) <= 0.000001 &&
                     Math.abs(sent.getLongitude() - fix.getLongitude()) <= 0.000001) {
                 matches++;
+                if (fix.isMock()) markedMatches++;
+                // Keep only the matching test points we already own, never an observed fix.
+                recent.addLast(sent);
+                trim(ns);
                 break;
             }
         }
     }
 
+    private void trim(long now) {
+        while (!recent.isEmpty() && now - recent.getFirst().getElapsedRealtimeNanos() > 10_000_000_000L) {
+            recent.removeFirst();
+        }
+    }
+
+    private int displacementCm() {
+        trim(SystemClock.elapsedRealtimeNanos());
+        if (recent.size() < 2) return -1;
+        return Math.round(recent.getFirst().distanceTo(recent.getLast()) * 100);
+    }
+
     // Only statistics travel over adb. The desktop can still read the legacy numeric result.
-    String data() {
-        return "fr1:" + state + ":" + fixes + ":" + matches + ":" + cacheMs +
+    String data(boolean gpsOnly) {
+        String counters = state + ":" + fixes + ":" + matches + ":" + cacheMs +
                 ":" + (lastFixNs == 0 ? -1 : age(lastFixNs));
+        if (!extended) return "fr1:" + counters;
+        return "fr2:" + counters + ":" + markedMatches + ":" + displacementCm()
+                + (gpsOnly ? ":gps" : ":both");
     }
 
     String summary() {
@@ -92,17 +116,21 @@ final class FusionMonitor {
             case "passive": text = "只查看缓存，未监听融合定位"; break;
             default:
                 text = fixes == 0 ? "正在等待系统融合定位回调" :
-                        "融合定位收到 " + fixes + " 个新点，其中 " + matches + " 个与发送点一致";
+                        "FakeGPS 收到 " + fixes + " 个融合回调，匹配 " + matches +
+                        " 个\n匹配点中带系统模拟标记 " + markedMatches + " 个";
         }
         String cache = cacheMs == -2 ? "缓存不可读" : cacheMs < 0 ? "暂无缓存" :
                 String.format(Locale.ROOT, "缓存距采样时刻 %.1f 秒", cacheMs / 1000.0);
-        return text + "\n" + cache;
+        int cm = displacementCm();
+        String movement = cm < 0 ? "" : String.format(Locale.ROOT, "\n近 10 秒匹配点首尾相距 %.1f 米", cm / 100.0);
+        return text + movement + "\n" + cache;
     }
 
     void close() {
         LocationListener current = listener;
         listener = null;
         submitted.clear();
+        recent.clear();
         if (current != null) {
             try {
                 manager.removeUpdates(current);

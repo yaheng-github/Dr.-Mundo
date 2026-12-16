@@ -155,6 +155,8 @@ class AndroidDriver(BaseDriver):
         505: "网络定位写入后未读回同一定位点，请检查精确位置权限和系统定位开关",
         506: "两次更新之间，系统返回的 GPS 定位点发生变化或已不可读，已停止",
         507: "两次更新之间，系统返回的网络定位点发生变化或已不可读，已停止",
+        508: "设备没有提供 GPS 定位服务，未启动测试",
+        509: "仅有 GPS 定位的设备需要配套的新版电脑端",
     }
 
     def __init__(self, cfg):
@@ -224,6 +226,7 @@ class AndroidDriver(BaseDriver):
         installed = f"package:{self.PKG}" in self._shell_cmd(f"pm list packages {self.PKG}").splitlines()
         appops = ""
         version_code = None
+        apk_version = None
         problems = []
         if not installed:
             problems.append("未安装 FakeGPS，请连接手机后重新运行一键安装，或安装 dist/fakegps-debug.apk")
@@ -231,6 +234,8 @@ class AndroidDriver(BaseDriver):
             package = self._shell_cmd(f"dumpsys package {self.PKG}")
             match = re.search(r"\bversionCode=(\d+)", package)
             version_code = int(match[1]) if match else None
+            name = re.search(r"\bversionName=([0-9.]+)\b", package)
+            apk_version = name[1] if name else None
             if version_code is None:
                 problems.append("无法确认 FakeGPS 版本，请检查 USB 授权并安装配套 APK")
             elif version_code < self.MIN_VERSION:
@@ -250,6 +255,7 @@ class AndroidDriver(BaseDriver):
             "installed": installed,
             "mock_location": appops,
             "apk_version_code": version_code,
+            "apk_version": apk_version,
             "ready": not problems,
             "problems": problems,
         }
@@ -274,7 +280,8 @@ class AndroidDriver(BaseDriver):
         try:
             for attempt in range(8):
                 observe = "true" if self.cfg.get("android.observe_fused", True) else "false"
-                code = self._command("hello", f"--ei timeout {timeout_ms} --ez observe_fused {observe}")
+                code = self._command("hello", f"--ei timeout {timeout_ms} --ez observe_fused {observe} "
+                                              "--ez extended_stats true")
                 if code or attempt == 7:
                     break
                 time.sleep(0.25)  # 等待服务注册接收器
@@ -304,15 +311,25 @@ class AndroidDriver(BaseDriver):
     @staticmethod
     def _fusion_stats(response: str) -> dict[str, Any] | None:
         match = re.search(
-            r'\bdata="fr1:(listening|unsupported|denied|unavailable|passive):'
-            r'(\d{1,10}):(\d{1,10}):(-[12]|\d{1,15}):(-1|\d{1,15})"', response)
+            r'\bdata="fr([12]):(listening|unsupported|denied|unavailable|passive):'
+            r'(\d{1,10}):(\d{1,10}):(-[12]|\d{1,15}):(-1|\d{1,15})'
+            r'(?::(\d{1,10}):(-1|\d{1,10}):(gps|both))?"', response)
         if not match:
             return None
-        fixes, matches, cache_ms, fix_age_ms = map(int, match.groups()[1:])
+        fixes, matches, cache_ms, fix_age_ms = map(int, match.groups()[2:6])
         if matches > fixes or (fixes > 0) != (fix_age_ms >= 0):
             return None
-        return {"state": match[1], "fixes": fixes, "matches": matches,
+        if (match[1] == "2") != (match[7] is not None) or (match[2] != "listening" and fixes):
+            return None
+        data = {"state": match[2], "fixes": fixes, "matches": matches,
                 "cache_ms": cache_ms, "fix_age_ms": fix_age_ms}
+        if match[1] == "2":
+            marked, cm = int(match[7]), int(match[8])
+            if marked > matches or (cm >= 0 and matches < 2):
+                return None
+            data.update(marked_matches=marked, displacement_m=None if cm < 0 else cm / 100,
+                        gps_only=match[9] == "gps")
+        return data
 
     @classmethod
     def _require(cls, code: int, expected: int):
