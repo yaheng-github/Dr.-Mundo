@@ -1,0 +1,7 @@
+page { background: #f4f6f8; color: #182737; }
+.page { padding: 40rpx 30rpx; }
+.title { font-weight: 600; font-size: 36rpx; }
+.card { margin: 32rpx 0; padding: 32rpx; border-radius: 20rpx; background: white; }
+.detail { font-size: 26rpx; line-height: 1.65; color: #536473; margin-top: 16rpx; }
+.count { font-weight: 600; margin-top: 25rpx; }
+button { margin-top: 32rpx; }

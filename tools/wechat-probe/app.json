@@ -1,0 +1,8 @@
+{
+  "pages": ["pages/probe/index"],
+  "window": { "navigationBarTitleText": "定位回调自测" },
+  "permission": {
+    "scope.userLocation": { "desc": "仅用于在本机比较单次取点和前台回调，不上传坐标" }
+  },
+  "requiredPrivateInfos": ["getLocation", "startLocationUpdate", "onLocationChange"]
+}

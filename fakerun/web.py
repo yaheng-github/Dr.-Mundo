@@ -72,7 +72,8 @@ def create_app(dry_run: bool = False) -> FastAPI:
     # ------------------------------------------------------------ 状态
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        return {"ok": True, "version": __version__, "dry_run": dry_run}
+        return {"ok": True, "version": __version__, "dry_run": dry_run,
+                "instance": getattr(app.state, "instance", None)}
 
     @app.get("/api/state")
     async def state() -> dict[str, Any]:

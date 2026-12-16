@@ -121,6 +121,15 @@
       <ul id="saved-list" class="list"></ul>
     </section>
 
+    <section class="card" id="fusion-card" hidden>
+      <div class="card-head">
+        <h3>Android 融合定位</h3>
+        <span class="tag" id="fusion-phase"></span>
+      </div>
+      <div id="fusion-count"></div>
+      <div id="fusion-age"></div>
+      <p class="hint">仅统计 FakeGPS 收到的系统回调。其他应用的定位结果可能不同。</p>
+    </section>
     <section class="card log-card">
       <div class="card-head">
         <h3>日志</h3>
@@ -164,7 +173,8 @@
       <li>开发者选项 → <b>选择模拟位置信息应用</b> → 选 FakeGPS。</li>
       <li>用本版安装包更新 FakeGPS，打开一次并授予精确位置权限。手机端只接收电脑发来的定位点，可查看核验数量或手动停止。</li>
       <li>本页顶部选「Android」→ 点「检测设备」→ 选择路线并开始。</li>
-      <li>「手机确认」统计 GPS 和网络测试定位都写入并读回一致的点数。手机端还可查看系统融合定位的缓存对比。第三方应用能否记录轨迹取决于其自身的定位来源和处理方式。</li>
+      <li>「手机确认」统计 GPS 和网络定位同时通过回读的点数。「融合定位」单独统计系统发给 FakeGPS 的新点。时间戳和坐标均相同才计入匹配，系统合并或重算的点可能不匹配。</li>
+      <li>监听期间会请求系统更新融合定位，同时显示采样时的缓存年龄。停止后会取消监听。微信小程序、地图或运动应用能否收到定位需要分别验证。</li>
     </ol>
 
     <h2>改路径</h2>

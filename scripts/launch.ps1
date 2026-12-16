@@ -17,9 +17,26 @@ try {
         $app = $installed
     } elseif ([IO.Directory]::Exists("$root\payload") -and -not [IO.File]::Exists("$root\runtime\python.exe")) {
         # 第一次直接从离线包启动时，原地展开环境，不创建快捷方式或操作手机。
-        Write-Host '首次启动，正在准备离线运行环境，请稍候 ...'
-        & "$PSScriptRoot\setup.ps1" -Target $root -NoShortcut -SkipDevice -Force
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # 两次双击可能同时检查到尚无 runtime。只允许一个进程解压。
+        $deadline = [DateTime]::UtcNow.AddMinutes(3)
+        $lock = $null
+        try {
+            while (-not $lock) {
+                try {
+                    $lock = [IO.File]::Open("$root\.prepare.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+                } catch [IO.IOException] {
+                    if ([DateTime]::UtcNow -ge $deadline) { throw '另一个窗口仍在准备运行环境，请查看该窗口的提示。' }
+                    Start-Sleep -Milliseconds 300
+                }
+            }
+            if (-not [IO.File]::Exists("$root\runtime\python.exe")) {
+                Write-Host '首次启动，正在准备离线运行环境，请稍候 ...'
+                & "$PSScriptRoot\setup.ps1" -Target $root -NoShortcut -SkipDevice -Force
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+        } finally {
+            if ($lock) { $lock.Dispose() }
+        }
     }
 
     $flags = @('-s', '-X', 'utf8')

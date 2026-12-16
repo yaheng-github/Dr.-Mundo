@@ -74,6 +74,11 @@ def main() -> int:
         print("运行统计", snap["stats"])
         fixes = snap["stats"].get("confirmed_points", 0)
         print("手机确认的定位点", fixes)
+        if info.get("apk_version_code", 0) >= 3:
+            fusion = snap["stats"].get("fusion")
+            if not fusion or not 0 <= fusion["matches"] <= fusion["fixes"]:
+                raise RuntimeError("未收到有效的融合定位统计")
+            print("系统融合定位", fusion)
         if fixes < 2 or snap["state"] != "running" or snap["stats"]["speed"] < 4:
             raise RuntimeError(snap["error"] or "定位点或调速检查失败")
     finally:

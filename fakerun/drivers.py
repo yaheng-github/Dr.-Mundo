@@ -164,6 +164,7 @@ class AndroidDriver(BaseDriver):
         self.session = secrets.token_hex(16)
         self._started_service = False
         self.confirmed_points = 0
+        self.fusion: dict[str, Any] | None = None
 
     # -- adb 小工具 --------------------------------------------------------
     def _run(self, *args: str, timeout: float = 20.0) -> str:
@@ -272,7 +273,8 @@ class AndroidDriver(BaseDriver):
         timeout_ms = max(12000, int(self.cfg.dt_for("android") * 2500))
         try:
             for attempt in range(8):
-                code = self._command("hello", f"--ei timeout {timeout_ms}")
+                observe = "true" if self.cfg.get("android.observe_fused", True) else "false"
+                code = self._command("hello", f"--ei timeout {timeout_ms} --ez observe_fused {observe}")
                 if code or attempt == 7:
                     break
                 time.sleep(0.25)  # 等待服务注册接收器
@@ -293,7 +295,24 @@ class AndroidDriver(BaseDriver):
         result = re.search(r"Broadcast completed:\s*result=(-?\d+)", response)
         if not result:
             raise DriverError("手机未返回有效的服务响应，请检查 USB 连接和配套 APK")
-        return int(result[1])
+        code = int(result[1])
+        if op == "point":
+            # v1.0.3 only acknowledges the two writes. Never reuse an older sample.
+            self.fusion = self._fusion_stats(response) if code == 200 else None
+        return code
+
+    @staticmethod
+    def _fusion_stats(response: str) -> dict[str, Any] | None:
+        match = re.search(
+            r'\bdata="fr1:(listening|unsupported|denied|unavailable|passive):'
+            r'(\d{1,10}):(\d{1,10}):(-[12]|\d{1,15}):(-1|\d{1,15})"', response)
+        if not match:
+            return None
+        fixes, matches, cache_ms, fix_age_ms = map(int, match.groups()[1:])
+        if matches > fixes or (fixes > 0) != (fix_age_ms >= 0):
+            return None
+        return {"state": match[1], "fixes": fixes, "matches": matches,
+                "cache_ms": cache_ms, "fix_age_ms": fix_age_ms}
 
     @classmethod
     def _require(cls, code: int, expected: int):

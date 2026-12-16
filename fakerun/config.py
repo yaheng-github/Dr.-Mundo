@@ -21,6 +21,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "paths": {"routes": "routes", "web": "web", "tools": "tools"},
     "adb": "adb",
+    "android": {"observe_fused": True},
     "node": "node",
     "ios": {"tunnel_timeout": 45},
 }

@@ -342,6 +342,30 @@ async function saveWork() {
 
 /* ---------------------------------------------------------------- 运行状态 */
 
+function renderFusion(s) {
+  const card = document.getElementById('fusion-card');
+  card.hidden = s.confirmed_points == null;
+  if (card.hidden) return;
+  const f = s.fusion;
+  const active = S.run.state === 'running';
+  document.getElementById('fusion-phase').textContent = active ? '本次采样' : '末次采样';
+  const states = {
+    passive: '只查看缓存，未监听系统回调',
+    unsupported: '此系统不支持融合定位核验',
+    denied: '系统未允许读取融合定位',
+    unavailable: '融合定位监听暂不可用',
+  };
+  document.getElementById('fusion-count').textContent = !f
+    ? '未收到融合统计，请核对手机端版本'
+    : states[f.state] || (f.fixes ? '收到 ' + f.fixes + ' 个新点 · 匹配 ' + f.matches + ' 个'
+      : active ? '等待系统回调' : '采样时未收到新点');
+  const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
+  const age = !f || f.state === 'unsupported' ? '' : f.cache_ms === -2 ? '缓存不可读'
+    : f.cache_ms < 0 ? '暂无缓存' : '缓存年龄 ' + seconds(f.cache_ms);
+  document.getElementById('fusion-age').textContent =
+    age + (f && f.fix_age_ms >= 0 ? ' · 最新点距采样 ' + seconds(f.fix_age_ms) : '');
+}
+
 function renderTop() {
   const st = S.run.state;
   document.getElementById('st-state').textContent = STATE_TEXT[st] || st;
@@ -355,6 +379,7 @@ function renderTop() {
   document.getElementById('st-laps').textContent = s.laps || 0;
   document.getElementById('ack-stat').hidden = s.confirmed_points == null;
   document.getElementById('st-acks').textContent = (s.confirmed_points || 0) + ' 点';
+  renderFusion(s);
 }
 
 function applyStats(stats) {
@@ -385,7 +410,11 @@ function applySnapshot(snap, initial = false) {
 }
 
 async function refreshState(initial = false) {
-  try { applySnapshot(await api('/api/state'), initial); }
+  try {
+    const snap = await api('/api/state');
+    applySnapshot(snap, initial);
+    return snap;
+  }
   catch (e) { log(e.message, true); }
 }
 
@@ -637,11 +666,22 @@ function bindUi() {
 async function boot() {
   initMap();
   bindUi();
+  let snap;
   try {
     await refreshRoutes();
-    await refreshState(true);
+    snap = await refreshState(true);
   } catch (e) { log(e.message, true); }
-  await switchTab('main');
+  let tab = 'main';
+  if (snap && ['preparing', 'running', 'stopping'].includes(snap.state)) {
+    S.platform = snap.platform;
+    document.querySelectorAll('#platform-seg button').forEach(b =>
+      b.classList.toggle('active', b.dataset.platform === snap.platform));
+    if (snap.route_id && S.routes[snap.route_id]) {
+      tab = Object.keys(PRESET).find(t => PRESET[t] === snap.route_id) || 'custom';
+      if (tab === 'custom') await loadIntoWork(tab, snap.route_id, false);
+    }
+  }
+  await switchTab(tab);
   connectEvents();
 }
 

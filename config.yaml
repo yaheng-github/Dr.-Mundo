@@ -1,6 +1,9 @@
 # FakeRun Hub 配置
 # 界面上只暴露"中心速度"，位置/速度的随机扰动幅度在这里调。
 
+android:
+  observe_fused: true    # 会话中只读监听系统融合定位。设为 false 可对照仅查看缓存的结果
+
 server:
   host: 127.0.0.1
   port: 8765

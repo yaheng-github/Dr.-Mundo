@@ -138,6 +138,36 @@ class DeviceTests(unittest.TestCase):
                     self.assertRaises(DriverError, drv.set_location, 39, 116)
                 self.assertEqual(drv.confirmed_points, 0)
 
+    def test_fusion_stats_independent_of_write_ack(self):
+        drv = self.driver()
+        drv._started_service = True
+        result = 'Broadcast completed: result=200'
+        responses = [result + ', data="fr1:listening:41:37:803:900"',
+                     result + ', data="fr1:passive:0:0:-1:-1"', result]
+        with patch.object(drv, "_run", side_effect=responses):
+            drv.set_location(39, 116)
+            self.assertEqual(drv.fusion, dict(state="listening", fixes=41, matches=37,
+                                               cache_ms=803, fix_age_ms=900))
+            drv.set_location(39, 116)
+            self.assertEqual(drv.fusion["state"], "passive")
+            self.assertEqual(drv.fusion["cache_ms"], -1)
+            drv.set_location(39, 116)
+            self.assertIsNone(drv.fusion)
+            self.assertEqual(drv.confirmed_points, 3)
+
+    def test_fusion_rejects_invalid_counts(self):
+        for text in ("listening:2:3:10:10", "unsupported:0:0:10:20",
+                     "listening:1:1:100:-1", "bad:0:0:-2:-1"):
+            self.assertIsNone(AndroidDriver._fusion_stats('data="fr1:' + text + '"'))
+
+    def test_disable_fused_observation(self):
+        drv = self.driver()
+        drv.cfg.data["android"]["observe_fused"] = False
+        with patch.object(drv, "_shell_cmd", return_value="Starting service"), patch.object(
+                drv, "_command", return_value=201) as cmd:
+            drv._begin_session()
+            self.assertIn("--ez observe_fused false", cmd.call_args.args[1])
+
     def test_rejected_client_cannot_stop_owner(self):
         drv = self.driver()
         with patch.object(drv, "_shell_cmd", return_value="Starting service"), \

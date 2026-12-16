@@ -96,6 +96,19 @@ function Get-PlatformTools {
     return $local
 }
 
+function Move-RuntimeDirectory([string]$sourcePath, [string]$destinationPath) {
+    # Windows may still hold a runtime DLL briefly after the Python self-check exits.
+    for ($attempt = 0; $attempt -lt 12; $attempt++) {
+        try {
+            [IO.Directory]::Move($sourcePath, $destinationPath)
+            return
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -eq 11 -or [IO.Directory]::Exists($destinationPath)) { throw }
+            Start-Sleep -Milliseconds 350
+        }
+    }
+}
+
 function Get-InstallerSha256([string]$file) {
     $sha = [Security.Cryptography.SHA256]::Create()
     $stream = [IO.File]::OpenRead($file)
@@ -225,10 +238,10 @@ try {
     } finally { Pop-Location }
     if ($offline) {
         $old = "$Target\runtime"
-        if ([IO.Directory]::Exists($old)) { [IO.Directory]::Move($old, "$stage\previous") }
-        try { [IO.Directory]::Move("$stage\runtime", $old) }
+        if ([IO.Directory]::Exists($old)) { Move-RuntimeDirectory $old "$stage\previous" }
+        try { Move-RuntimeDirectory "$stage\runtime" $old }
         catch {
-            if ([IO.Directory]::Exists("$stage\previous")) { [IO.Directory]::Move("$stage\previous", $old) }
+            if ([IO.Directory]::Exists("$stage\previous")) { Move-RuntimeDirectory "$stage\previous" $old }
             throw
         }
     }
@@ -262,7 +275,7 @@ try {
     } catch { Write-Warning "无法记录安装位置，请从 $Target\启动.bat 启动。" }
     Write-Host "电脑端安装完成。双击 $Target\启动.bat 启动，或双击 预览模式.bat 体验。" -ForegroundColor Green
     if (-not $SkipDevice -and -not $androidInstalled) {
-        Write-Warning '手机端未完成更新。旧版 FakeGPS 不兼容，请只连接一台已授权设备再运行向导，或安装 dist\fakegps-debug.apk。'
+        Write-Warning '手机端未完成更新。请使用配套 APK 获取完整核验功能。只连接一台已授权设备再运行向导，或安装 dist\fakegps-debug.apk。'
     }
     exit 0
 } catch {

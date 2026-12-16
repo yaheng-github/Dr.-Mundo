@@ -37,6 +37,7 @@ public class LocationMockService extends Service {
     private final Runnable timeout = () -> finishSession("电脑连接超时，已停止");
     private LocationManager locations;
     private Location previous;
+    private FusionMonitor fusion;
     private String session;
     private boolean registered;
     private long timeoutMs = 12000;
@@ -151,18 +152,11 @@ public class LocationMockService extends Service {
         }
     }
 
-    // Passive diagnostic only. Never publish the fused coordinates or modify the fused provider.
-    private String compareFused(Location expected) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "";
-        try {
-            Location cached = locations.getLastKnownLocation(LocationManager.FUSED_PROVIDER);
-            if (cached == null) return "系统融合定位暂无缓存";
-            long age = expected.getElapsedRealtimeNanos() - cached.getElapsedRealtimeNanos();
-            if (Math.abs(age) > 5000000000L) return "系统融合定位缓存与当前点相差超过 5 秒";
-            return cached.distanceTo(expected) > 100
-                    ? "系统融合定位与当前点相距超过 100 米" : "系统融合定位与当前点相距在 100 米内";
-        } catch (RuntimeException unavailable) {
-            return "系统融合定位暂不可读";
+    private void closeFusion() {
+        if (fusion != null) {
+            comparison = "上次采样 · " + fusion.summary();
+            fusion.close();
+            fusion = null;
         }
     }
 
@@ -185,6 +179,7 @@ public class LocationMockService extends Service {
                     if (providers.isEmpty()) {
                         addProvider(GPS);
                         addProvider(NETWORK);
+                        fusion = new FusionMonitor(locations, intent.getBooleanExtra("observe_fused", true));
                     }
                     timeoutMs = Math.min(150000, Math.max(12000, intent.getIntExtra("timeout", 12000)));
                     status = "电脑已连接";
@@ -215,7 +210,9 @@ public class LocationMockService extends Service {
                 error = 505;
                 verify(NETWORK, point);
                 previous = point;
-                comparison = compareFused(point);
+                fusion.record(point);
+                comparison = fusion.summary();
+                setResultData(fusion.data());
                 points++;
                 renew();
                 // A successful write call alone does not confirm the cached location.
@@ -247,6 +244,7 @@ public class LocationMockService extends Service {
         session = null;
         previous = null;
         handler.removeCallbacks(timeout);
+        closeFusion();
         boolean ok = removeProviders();
         stopSelf();
         return ok;
@@ -254,7 +252,7 @@ public class LocationMockService extends Service {
 
     @Override public void onDestroy() {
         active = false;
-        comparison = "";
+        closeFusion();
         handler.removeCallbacks(timeout);
         if (registered) unregisterReceiver(receiver);
         if (session != null) status = "已停止";

@@ -7,6 +7,7 @@ venv/
 # 本机相关（安装向导/一键启动会生成）
 .python-path
 .install-dir
+.prepare.lock
 /runtime/
 /启动.bat
 tools/platform-tools/

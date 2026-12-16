@@ -5,7 +5,7 @@
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" android:padding="28dp">
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="FakeGPS   /   电脑控制" android:textSize="16sp"
+            android:text="FakeGPS   /   电脑控制     1.0.4" android:textSize="16sp"
             android:textColor="?attr/colorPrimary" android:textStyle="bold" />
         <TextView android:id="@+id/status" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="36dp"
@@ -17,7 +17,7 @@
             android:visibility="gone" />
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="32dp" android:lineSpacingExtra="5dp" android:textSize="16sp"
-            android:text="请授予精确位置权限，在开发者选项中选择 FakeGPS 作为模拟位置应用。连接 USB 后，在电脑端选择路线并开始。手机只接收电脑发送的点。" />
+            android:text="请授予精确位置权限，在开发者选项中选择 FakeGPS 作为模拟位置应用。连接 USB 后，在电脑端选择路线并开始。运行时可查看本机的融合定位回调。该统计无法确认其他应用是否收到定位。" />
         <Button android:id="@+id/permission" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:layout_marginTop="24dp" android:text="@string/grant" />
         <Button android:id="@+id/options" android:layout_width="match_parent"

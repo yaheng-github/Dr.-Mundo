@@ -256,6 +256,7 @@ class Engine:
                 }
                 if driver.name == "android":
                     self._stats["confirmed_points"] = driver.confirmed_points
+                    self._stats["fusion"] = driver.fusion
             if now - last_emit >= 0.4:
                 last_emit = now
                 self._publish_stats()

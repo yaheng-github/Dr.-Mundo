@@ -1,4 +1,5 @@
-"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.3-win-x64.zip"""
+"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.4-win-x64.zip"""
+from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 import sys
@@ -33,8 +34,11 @@ def check(archive):
             z.extractall(folder)
             root, = folder.iterdir()
             if scenario == "直接启动":
-                run(root, "预览模式.bat", "--help", expected=root)
-                run(root, "一键启动.bat", "--help", expected=root)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    jobs = [pool.submit(run, root, entry, "--help", expected=root)
+                            for entry in ("预览模式.bat", "一键启动.bat")]
+                    for job in jobs:
+                        job.result()
                 if not (root / "runtime/python.exe").is_file():
                     raise RuntimeError("未生成独立运行环境")
             else:

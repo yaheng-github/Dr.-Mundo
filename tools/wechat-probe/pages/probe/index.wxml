@@ -1,0 +1,17 @@
+<view class="page">
+  <view class="title">{{platform}} · 微信定位自测</view>
+  <view class="detail">使用 GCJ-02 坐标。只在本页显示统计，不保存或上传经纬度。离开页面即停止监听。</view>
+  <view class="card">
+    <view>单次取点</view>
+    <view class="detail">{{single}}</view>
+    <button disabled="{{getting || active || starting}}" bindtap="singleFix">获取一次位置</button>
+  </view>
+  <view class="card">
+    <view>{{state}}</view>
+    <view class="count">收到 {{count}} 次 · 坐标变化 {{changed}} 次</view>
+    <view class="detail">相邻回调间隔 {{interval}} · 最新精度 {{precision}}</view>
+    <button wx:if="{{active || starting}}" bindtap="stop">停止监听</button>
+    <button wx:else type="primary" disabled="{{getting}}" bindtap="start">开始前台监听</button>
+  </view>
+  <view class="detail">坐标变化次数包含定位漂移。此页只验证本测试小程序收到的回调。</view>
+</view>
