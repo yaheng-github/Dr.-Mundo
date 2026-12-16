@@ -1,17 +1,37 @@
 <view class="page">
-  <view class="title">{{platform}} · 微信定位自测</view>
-  <view class="detail">使用 GCJ-02 坐标。只在本页显示统计，不保存或上传经纬度。离开页面即停止监听。</view>
+  <view class="title">{{platform}} · 前台定位自测</view>
+  <view class="detail">{{permission}}</view>
   <view class="card">
-    <view>单次取点</view>
+    <view class="heading">{{state}}</view>
+    <view class="stats">
+      <view class="stat"><view class="value">{{meters}}</view>估算里程（米）</view>
+      <view class="stat"><view class="value">{{elapsed}}</view>测试时长</view>
+    </view>
+    <view class="plot">
+      <canvas type="2d" id="trace" class="canvas"></canvas>
+      <view wx:if="{{canvasError}}" class="overlay">无法显示轨迹，可查看下方统计</view>
+      <view wx:elif="{{!accepted}}" class="overlay">收到有效位置后显示轨迹</view>
+    </view>
+    <view class="detail">北向上 · 蓝点为最新有效点 · 显示当前段最近 400 点</view>
+    <view wx:if="{{warning}}" class="warn">{{warning}}</view>
+    <view wx:if="{{error}}" class="warn">{{error}}</view>
+    <view class="actions">
+      <button wx:if="{{active || starting}}" bindtap="stop" class="btn primary stop">停止</button>
+      <button wx:else class="btn primary {{getting ? 'disabled' : ''}}" disabled="{{getting}}" bindtap="start">{{count ? '重新测试' : '开始前台测试'}}</button>
+      <button class="btn" disabled="{{active || starting || getting}}" bindtap="clear">清空</button>
+    </view>
+  </view>
+  <view class="card">
+    <view class="heading">回调 {{count}} 次 · 坐标变化 {{changed}} 次</view>
+    <view class="detail">相邻间隔 {{interval}} · 水平精度 {{precision}}</view>
+    <view class="detail">轨迹 {{accepted}} 点 · 共 {{segments}} 段</view>
+    <view wx:if="{{note}}" class="result">{{note}}</view>
+    <view class="detail">略过的点 · 微小或重复 {{skipped.small}}，精度差 {{skipped.imprecise}}，突跳 {{skipped.jump}}，无效 {{skipped.invalid}}</view>
+  </view>
+  <view class="card">
+    <view class="heading">单次取点 · 不计入里程</view>
     <view class="detail">{{single}}</view>
-    <button disabled="{{getting || active || starting}}" bindtap="singleFix">获取一次位置</button>
+    <button class="btn" disabled="{{getting || active || starting}}" bindtap="singleFix">获取一次位置</button>
   </view>
-  <view class="card">
-    <view>{{state}}</view>
-    <view class="count">收到 {{count}} 次 · 坐标变化 {{changed}} 次</view>
-    <view class="detail">相邻回调间隔 {{interval}} · 最新精度 {{precision}}</view>
-    <button wx:if="{{active || starting}}" bindtap="stop">停止监听</button>
-    <button wx:else type="primary" disabled="{{getting}}" bindtap="start">开始前台监听</button>
-  </view>
-  <view class="detail">坐标变化次数包含定位漂移。此页只验证本测试小程序收到的回调。</view>
+  <view class="detail">仅测试本页收到的位置。离开前台自动停止，重新测试会清空轨迹。本页不保存或上传坐标。</view>
 </view>

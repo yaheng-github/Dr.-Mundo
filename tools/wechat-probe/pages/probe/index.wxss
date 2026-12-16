@@ -1,7 +1,19 @@
-page { background: #f4f6f8; color: #182737; }
-.page { padding: 40rpx 30rpx; }
+.page { padding: 32rpx 28rpx 60rpx; background: #f3f6f6; color: #183633; }
 .title { font-weight: 600; font-size: 36rpx; }
-.card { margin: 32rpx 0; padding: 32rpx; border-radius: 20rpx; background: white; }
-.detail { font-size: 26rpx; line-height: 1.65; color: #536473; margin-top: 16rpx; }
-.count { font-weight: 600; margin-top: 25rpx; }
-button { margin-top: 32rpx; }
+.heading { font-weight: 600; font-size: 30rpx; overflow-wrap: anywhere; }
+.card { margin: 24rpx 0; padding: 28rpx; border-radius: 22rpx; background: white; }
+.detail, .warn, .result { font-size: 26rpx; line-height: 1.55; color: #526564; margin-top: 12rpx; }
+.stats { display: flex; margin: 20rpx 0; font-size: 24rpx; color: #526564; }
+.stat { width: 50%; }
+.value { font-size: 48rpx; font-weight: 600; color: #183633; font-variant-numeric: tabular-nums; }
+.plot { position: relative; background: #f2f7f6; border-radius: 12rpx; }
+.canvas { width: 100%; height: 260rpx; }
+.overlay { position: absolute; top: 0; width: 100%; line-height: 260rpx; text-align: center; color: #526564; font-size: 25rpx; }
+.warn { color: #a14114; }
+.result { color: #087560; font-weight: 600; }
+.actions { display: flex; }
+.page .btn { margin: 24rpx 0 0; font-size: 29rpx; width: 100%; }
+.actions .btn { flex: 1; }
+.actions .primary { flex: 2; margin-right: 18rpx; color: white; background: #087560; }
+.actions .disabled { opacity: .55; }
+.actions .stop { background: #993d26; }

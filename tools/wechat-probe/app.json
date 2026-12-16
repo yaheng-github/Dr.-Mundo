@@ -1,8 +1,8 @@
 {
   "pages": ["pages/probe/index"],
-  "window": { "navigationBarTitleText": "定位回调自测" },
+  "window": { "backgroundColor": "#f3f6f6" },
   "permission": {
-    "scope.userLocation": { "desc": "仅用于在本机比较单次取点和前台回调，不上传坐标" }
+    "scope.userLocation": { "desc": "在本机测试单次取点、绘制前台轨迹和估算里程，不上传坐标" }
   },
   "requiredPrivateInfos": ["getLocation", "startLocationUpdate", "onLocationChange"]
 }
