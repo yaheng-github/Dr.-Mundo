@@ -353,6 +353,8 @@ function renderTop() {
   document.getElementById('st-time').textContent = fmtTime(s.moving_time || 0);
   document.getElementById('st-pace').textContent = s.pace || '--';
   document.getElementById('st-laps').textContent = s.laps || 0;
+  document.getElementById('ack-stat').hidden = s.confirmed_points == null;
+  document.getElementById('st-acks').textContent = (s.confirmed_points || 0) + ' 点';
 }
 
 function applyStats(stats) {
@@ -394,6 +396,7 @@ function onEvent(ev) {
     if (ev.data && ev.data.stats !== undefined) applySnapshot(ev.data, false);
     else {
       S.run.state = ev.data.state;
+      if (ev.data.state === 'preparing') S.run.stats = {};
       if (ev.data.error) log(ev.data.error, true);
       renderTop();
       if (S.run.state === 'idle' || S.run.state === 'finished' || S.run.state === 'error') {

@@ -1,4 +1,4 @@
-"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.2-win-x64.zip"""
+"""Windows 离线包回归测试。用法：python tests/test_offline.py dist/Dr.-Mundo-v1.0.3-win-x64.zip"""
 import os
 import subprocess
 import sys
@@ -25,6 +25,8 @@ def check(archive):
         print("通过", batch, expected or "安装")
 
     with tempfile.TemporaryDirectory() as tmp, ZipFile(archive) as z:
+        if any("routes/legacy/" in f or f.lower().endswith(".kml") for f in z.namelist()):
+            raise RuntimeError("离线包仍含旧样例")
         target = Path(tmp) / "安装 目录！！！"
         for scenario in ("直接启动", "先安装"):
             folder = Path(tmp) / scenario

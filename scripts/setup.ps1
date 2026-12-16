@@ -96,6 +96,38 @@ function Get-PlatformTools {
     return $local
 }
 
+function Get-InstallerSha256([string]$file) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($file)
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose(); $sha.Dispose() }
+}
+
+function Remove-ObsoleteSamples {
+    # 历史发布包里的两份原始样例（CRLF / LF）。保留任何修改过的文件。
+    $routes = Join-Path $Target 'routes'
+    $legacy = Join-Path $routes 'legacy'
+    foreach ($folder in $routes,$legacy) {
+        if (-not [IO.Directory]::Exists($folder) -or
+            ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint)) { return }
+    }
+    $hashes = @{
+        'dlut-dev-campus-3km.kml' = @('fecafeb1a55c458b29f490e12ed68a2e95a9bfb99cea284041413c57a9525b28',
+                                     '77421ec025b95abb87fd6e1fedf8e1d86bb22a16594caf85cf535a12ebe8fa64')
+        'dlut-main-campus-3km.kml' = @('ee510dc9d08d03e70cbe8489564175492fbc0839d9ac96e26bcca0e382bc783c',
+                                      '0fd788abaeecbd9a00747dbcb74dd867a691ba4a159cf2138aeac619e97d4cf0')
+    }
+    foreach ($name in $hashes.Keys) {
+        $file = Join-Path $legacy $name
+        if ([IO.File]::Exists($file) -and
+            -not ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -and
+            $hashes[$name] -contains (Get-InstallerSha256 $file)) {
+            Remove-Item -LiteralPath $file
+            Write-Host "已移除旧版内置样例 $name"
+        }
+    }
+}
+
 function Install-AndroidApp([string]$adb) {
     $devices = & $adb devices
     if ($LASTEXITCODE) { throw "adb devices 失败（$LASTEXITCODE）" }
@@ -108,7 +140,8 @@ function Install-AndroidApp([string]$adb) {
     Write-Host "正在给 $serial 安装 FakeGPS ..."
     $result = & $adb -s $serial install -r (Join-Path $Target 'dist\fakegps-debug.apk')
     if ($LASTEXITCODE -or -not ($result -match '^\s*Success\s*$')) { throw "安装 APK 失败。$result" }
-    Write-Host '已安装 FakeGPS。请在开发者选项中选择它作为模拟位置应用，并打开一次授予位置权限。'
+    Write-Host '已安装电脑控制版 FakeGPS。请打开它授予精确位置权限，并在开发者选项中选择它作为模拟位置应用。'
+    return $true
 }
 
 try {
@@ -153,10 +186,7 @@ try {
             throw '离线包不完整，缺少 payload 中的运行环境或校验文件。请完整解压 ZIP。'
         }
         $expected = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
-        $sha = [Security.Cryptography.SHA256]::Create()
-        $stream = [IO.File]::OpenRead($archive)
-        try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-        finally { $stream.Dispose(); $sha.Dispose() }
+        $actual = Get-InstallerSha256 $archive
         if ($actual -ne $expected) { throw '离线运行环境校验失败，请重新解压安装包。' }
         [IO.Compression.ZipFile]::ExtractToDirectory($archive, "$stage\runtime")
         $python = "$stage\runtime\python.exe"
@@ -202,12 +232,14 @@ try {
             throw
         }
     }
+    try { Remove-ObsoleteSamples } catch { Write-Warning "旧版静态样例未清理。$($_.Exception.Message)" }
     Write-Host '[4/5] 检查安卓工具'
+    $androidInstalled = $false
     try {
         $adbPath = Get-PlatformTools
         & $adbPath version | Select-Object -First 1
         if ($LASTEXITCODE) { throw 'adb 无法运行。' }
-        if (-not $SkipDevice) { Install-AndroidApp $adbPath }
+        if (-not $SkipDevice) { $androidInstalled = Install-AndroidApp $adbPath }
     } catch { Write-Warning "安卓部分未完成。$($_.Exception.Message)" }
     Write-Host '[5/5] 创建启动入口'
     if (-not $NoShortcut) {
@@ -229,6 +261,9 @@ try {
         }
     } catch { Write-Warning "无法记录安装位置，请从 $Target\启动.bat 启动。" }
     Write-Host "电脑端安装完成。双击 $Target\启动.bat 启动，或双击 预览模式.bat 体验。" -ForegroundColor Green
+    if (-not $SkipDevice -and -not $androidInstalled) {
+        Write-Warning '手机端未完成更新。旧版 FakeGPS 不兼容，请只连接一台已授权设备再运行向导，或安装 dist\fakegps-debug.apk。'
+    }
     exit 0
 } catch {
     Write-Host "安装失败。$($_.Exception.Message)" -ForegroundColor Red

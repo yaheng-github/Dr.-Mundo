@@ -5,17 +5,17 @@
     driver.clear()                        恢复真实定位
     driver.close()                        释放资源
 
-Android 走 dlut-FakeRun 已有的 LocationMockService：
-电脑用 `adb shell am broadcast` 把点位发给它，它再写进系统的测试定位提供者。
+Android 每次写入都需要收到当前会话的确认。
 """
 from __future__ import annotations
 
 import asyncio
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from typing import Any
 
@@ -135,29 +135,35 @@ class IosDriver(BaseDriver):
 
 
 class AndroidDriver(BaseDriver):
-    """通过 adb 驱动手机上的 dlut-FakeRun。
-
-    电脑用 m start-foreground-service 拉起 App 里的 LocationMockService，
-    再用 m broadcast 把点位逐个发过去（App 原本就监听这个广播）。
-    需要手机上装的是把该服务导出（exported）后的版本，见 android/ 目录。
-    """
+    """一次连接拥有一个会话，定位点收到手机确认后才计入统计。"""
 
     name = "android"
     PKG = "com.langqi.fakegps"
-    ACTION_LOCATION = "com.langqi.fakegps.MOCK_LOCATION"
+    ACTION = "com.langqi.fakegps.PC_COMMAND"
     SERVICE = "com.langqi.fakegps/.LocationMockService"
+    MIN_VERSION = 2
+    ERRORS = {
+        0: "未收到手机定位服务的确认，服务可能已经停止，请检查手机上的 FakeGPS",
+        400: "手机拒绝了无效定位参数，请检查路线和配置",
+        403: "手机拒绝定位请求，请检查 FakeGPS 的位置权限和模拟位置应用设置",
+        409: "另一电脑会话正在控制此设备，请先停止原会话",
+        500: "手机测试定位不可用，请检查系统定位开关及服务权限",
+        501: "手机 GPS 测试定位写入失败，已停止本次运行",
+        502: "手机网络测试定位写入失败，已停止本次运行",
+        503: "手机未能清理测试定位，请检查 FakeGPS 和系统定位状态",
+        504: "GPS 写入后未读回同一定位点，请检查精确位置权限和系统定位开关",
+        505: "网络定位写入后未读回同一定位点，请检查精确位置权限和系统定位开关",
+        506: "两次更新之间，系统返回的 GPS 定位点发生变化或已不可读，已停止",
+        507: "两次更新之间，系统返回的网络定位点发生变化或已不可读，已停止",
+    }
 
     def __init__(self, cfg):
         super().__init__(cfg)
         self.adb = resolve_adb(cfg)
         self.serial: str | None = None
-        self._shell: subprocess.Popen | None = None
-        self._reader: threading.Thread | None = None
-        self._sent = 0
-        self._acked = 0
+        self.session = secrets.token_hex(16)
         self._started_service = False
-        self._last_ack = 0.0
-        self._tail: list[str] = []
+        self.confirmed_points = 0
 
     # -- adb 小工具 --------------------------------------------------------
     def _run(self, *args: str, timeout: float = 20.0) -> str:
@@ -171,13 +177,12 @@ class AndroidDriver(BaseDriver):
         except OSError as exc:
             raise DriverError(f"无法运行 adb（{self.adb}），请检查 Android Platform Tools 或 config.yaml：{exc}") from exc
         except subprocess.TimeoutExpired as exc:
-            raise DriverError(f"adb 命令超时：{' '.join(args)}") from exc
+            raise DriverError("adb 命令超时，请检查 USB 连接和手机授权") from None
         output = (res.stdout or "") + (res.stderr or "")
-        # Android 的 am stopservice 在部分系统上成功时也返回非零状态。
-        stopped = (args[-1] == f"am stopservice -n {self.SERVICE}" and
-                   any(line.strip() in ("Service stopped", "Service not stopped: was not running.")
-                       for line in output.splitlines()))
-        if res.returncode and not stopped:
+        if res.returncode:
+            if any(self.session in arg for arg in args):
+                # adb 可能回显完整命令，避免把会话和坐标带入日志。
+                raise DriverError("adb 控制命令失败，请检查 USB 连接、手机授权和配套 APK")
             raise DriverError(f"adb 命令失败：{output.strip()}")
         return output
 
@@ -215,14 +220,25 @@ class AndroidDriver(BaseDriver):
         self.serial = serial
         model = self._shell_cmd("getprop ro.product.model").strip()
         version = self._shell_cmd("getprop ro.build.version.release").strip()
-        installed = self.PKG in self._shell_cmd(f"pm list packages {self.PKG}")
-        appops = self._shell_cmd(f"appops get {self.PKG} android:mock_location").strip().lower() if installed else ""
-
+        installed = f"package:{self.PKG}" in self._shell_cmd(f"pm list packages {self.PKG}").splitlines()
+        appops = ""
+        version_code = None
         problems = []
         if not installed:
             problems.append("未安装 FakeGPS，请连接手机后重新运行一键安装，或安装 dist/fakegps-debug.apk")
-        if installed and "allow" not in appops:
-            problems.append("未把 App 设为模拟位置应用（开发者选项 → 选择模拟位置信息应用）")
+        else:
+            package = self._shell_cmd(f"dumpsys package {self.PKG}")
+            match = re.search(r"\bversionCode=(\d+)", package)
+            version_code = int(match[1]) if match else None
+            if version_code is None:
+                problems.append("无法确认 FakeGPS 版本，请检查 USB 授权并安装配套 APK")
+            elif version_code < self.MIN_VERSION:
+                problems.append("手机仍是旧版 FakeGPS，需用新版安装包内的 dist/fakegps-debug.apk 覆盖安装")
+            if "android.permission.ACCESS_FINE_LOCATION: granted=false" in package:
+                problems.append("请打开 FakeGPS 并授予精确位置权限")
+            appops = self._shell_cmd(f"appops get {self.PKG} android:mock_location").strip().lower()
+            if not re.search(r"mock_location:\s*allow\b", appops):
+                problems.append("未把 App 设为模拟位置应用（开发者选项 → 选择模拟位置信息应用）")
 
         return {
             "connected": True,
@@ -232,7 +248,8 @@ class AndroidDriver(BaseDriver):
             "version": version,
             "installed": installed,
             "mock_location": appops,
-            "ready": installed and "allow" in appops,
+            "apk_version_code": version_code,
+            "ready": not problems,
             "problems": problems,
         }
 
@@ -245,93 +262,60 @@ class AndroidDriver(BaseDriver):
         if blocking:
             raise DriverError("；".join(blocking))
 
-        out = self._shell_cmd(f"am start-foreground-service -n {self.SERVICE}")
-        if any(k in out for k in ("Error", "SecurityException", "Permission Denial", "not exported")):
-            raise DriverError("无法启动手机的模拟定位服务：手机上装的是旧版 App，需要重新编译安装 android/ 工程")
-        self._started_service = True
-        kwargs = {}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
-        self._shell = subprocess.Popen(
-            [self.adb, "-s", self.serial, "shell"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", bufsize=1, **kwargs,
-        )
-        self._reader = threading.Thread(target=self._drain, daemon=True)
-        self._reader.start()
-        await asyncio.sleep(1.2)   # 等服务起来并注册好广播接收器
-        running = self._shell_cmd(f"dumpsys activity services {self.PKG}")
-        if "LocationMockService" not in running:
-            raise DriverError("模拟定位服务没有起来（请确认 App 已获得定位权限，并被设为模拟位置应用）")
-        self._last_ack = time.monotonic()
+        await asyncio.to_thread(self._begin_session)
         return info
 
-    def _drain(self) -> None:
-        proc = self._shell
-        if proc is None or proc.stdout is None:
-            return
+    def _begin_session(self):
+        out = self._shell_cmd(f"am start-foreground-service -n {self.SERVICE} --es session {self.session}")
+        if any(key in out for key in ("Error", "SecurityException", "Permission Denial", "not exported")):
+            raise DriverError("无法启动 FakeGPS，请检查手机权限并安装配套 APK")
+        timeout_ms = max(12000, int(self.cfg.dt_for("android") * 2500))
         try:
-            for line in proc.stdout:
-                line = line.strip()
-                if not line:
-                    continue
-                self._tail.append(line)
-                del self._tail[:-20]
-                if "Broadcast completed:" in line:
-                    self._acked += 1
-                    self._last_ack = time.monotonic()
-        except Exception:
-            pass
+            for attempt in range(8):
+                code = self._command("hello", f"--ei timeout {timeout_ms}")
+                if code or attempt == 7:
+                    break
+                time.sleep(0.25)  # 等待服务注册接收器
+        except DriverError:
+            # 握手的回复丢失时，服务可能已接管定位。只尝试释放本会话。
+            try:
+                self._command("stop")
+            except DriverError:
+                pass  # 手机端还会在超时后自行清理
+            raise
+        self._require(code, 201)
+        self._started_service = True
+
+    def _command(self, op: str, extras: str = "") -> int:
+        command = (f"am broadcast -p {self.PKG} -a {self.ACTION} "
+                   f"--es session {self.session} --es op {op} {extras}")
+        response = self._run("-s", self.serial, "shell", command, timeout=5.0)
+        result = re.search(r"Broadcast completed:\s*result=(-?\d+)", response)
+        if not result:
+            raise DriverError("手机未返回有效的服务响应，请检查 USB 连接和配套 APK")
+        return int(result[1])
+
+    @classmethod
+    def _require(cls, code: int, expected: int):
+        if code != expected:
+            raise DriverError(cls.ERRORS.get(code, f"手机响应异常（{code}），请检查 FakeGPS 版本"))
 
     def set_location(self, lat: float, lng: float, *, speed: float = 0.0, bearing: float = 0.0,
                      accuracy: float = 5.0, altitude: float = 0.0) -> None:
-        if self._shell is None or self._shell.stdin is None:
+        if not self._started_service:
             raise DriverError("Android 驱动未连接")
-        if self._shell.poll() is not None:
-            raise DriverError("adb 连接已断开，请检查数据线和手机授权")
-        if self._sent - self._acked > 3:
-            if time.monotonic() - self._last_ack > 10:
-                raise DriverError("安卓设备长时间未响应，请检查连接")
-            return  # 手机端处理不过来：丢掉这一帧，避免越积越滞后
-        cmd = (
-            f"am broadcast -p {self.PKG} -a {self.ACTION_LOCATION} "
+        code = self._command("point", (
             f"--es lat {lat:.7f} --es lng {lng:.7f} --es alt {altitude:.1f} "
-            f"--es bea {bearing:.1f} --es speed {speed:.2f} --es acc {accuracy:.1f}\n"
-        )
-        try:
-            self._shell.stdin.write(cmd)
-            self._shell.stdin.flush()
-        except Exception as exc:
-            raise DriverError(f"adb 写入失败：{exc}") from exc
-        self._sent += 1
+            f"--es bea {bearing:.1f} --es speed {speed:.2f} --es acc {accuracy:.1f}"
+        ))
+        self._require(code, 200)
+        self.confirmed_points += 1
 
     def clear(self) -> None:
-        if self._started_service:
-            self._shell_cmd(f"am stopservice -n {self.SERVICE}")
-            self._started_service = False
-
-    def close(self) -> None:
-        proc = self._shell
-        self._shell = None
-        if proc is None:
+        if not self._started_service:
             return
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
-        try:
-            proc.terminate()
-            proc.wait(timeout=3)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        if self._reader:
-            self._reader.join(timeout=2)
-        if proc.stdout:
-            proc.stdout.close()
+        self._started_service = False
+        self._require(self._command("stop"), 204)
 
 
 # ------------------------------------------------------------------ 空跑

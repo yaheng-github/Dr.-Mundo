@@ -54,7 +54,7 @@
   </div>
   <div class="row">
     <label>跳转</label>
-    <button id="goMain">主校区</button>
+    <button id="goMain">北邮本部</button>
     <button id="goGeo">我的位置</button>
   </div>
 
@@ -122,8 +122,8 @@
   var cvs = document.getElementById('map');
   var ctx = cvs.getContext('2d');
   var S = {
-    lat: 38.876412, lon: 121.525348, z: 18,
-    src: 'sat', bearing: 359, trackLen: 400,
+    lat: 39.9591891, lon: 116.3540052, z: 18,
+    src: 'sat', bearing: 355.45, trackLen: 400,
     target: 3000, jitter: 0.35,
     gate: { e: -50.0, n: 57.0 },        // 入口（跑道坐标系，米）
     gate2: null,                       // 出口，null = 同入口
@@ -435,7 +435,7 @@
     S.bearing = 0; syncBearing(); S.trace = null; document.getElementById('dl').disabled = true; render();
   };
   document.getElementById('goMain').onclick = function () {
-    S.lat = 38.876412; S.lon = 121.525348; S.z = 18; S.bearing = 359.3;
+    S.lat = 39.9591891; S.lon = 116.3540052; S.z = 18; S.bearing = 355.45;
     S.gate = { e: -50.0, n: 57.0 }; S.gate2 = null;
     S.trace = null; document.getElementById('dl').disabled = true;
     syncCenter(); syncBearing(); syncGate(); updateStat(); render();
@@ -454,7 +454,7 @@
   };
   document.getElementById('dl').onclick = function () {
     if (!S.trace) return;
-    var kml = window.TrackGen.toKML(S.trace.points, 'DLUT track ' + (S.trace.total / 1000).toFixed(2) + 'km');
+    var kml = window.TrackGen.toKML(S.trace.points, 'Track ' + (S.trace.total / 1000).toFixed(2) + 'km');
     var blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

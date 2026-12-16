@@ -19,6 +19,7 @@
     <div class="stat"><span>用时</span><b id="st-time">0:00</b></div>
     <div class="stat"><span>配速</span><b id="st-pace">--</b></div>
     <div class="stat"><span>圈数</span><b id="st-laps">0</b></div>
+    <div class="stat" id="ack-stat" hidden><span>手机确认</span><b id="st-acks">0 点</b></div>
   </div>
   <button id="btn-help" class="btn">使用帮助</button>
 </header>
@@ -161,8 +162,9 @@
     <ol class="steps">
       <li>数据线连电脑，手机打开<b>开发者选项 → USB 调试</b>，弹窗点允许。</li>
       <li>开发者选项 → <b>选择模拟位置信息应用</b> → 选 FakeGPS。</li>
-      <li>给 FakeGPS 授予定位权限（装好 App 后第一次打开会问）。</li>
-      <li>本页顶部选「Android」→ 点「检测设备」。</li>
+      <li>用本版安装包更新 FakeGPS，打开一次并授予精确位置权限。手机端只接收电脑发来的定位点，可查看核验数量或手动停止。</li>
+      <li>本页顶部选「Android」→ 点「检测设备」→ 选择路线并开始。</li>
+      <li>「手机确认」统计 GPS 和网络测试定位都写入并读回一致的点数。手机端还可查看系统融合定位的缓存对比。第三方应用能否记录轨迹取决于其自身的定位来源和处理方式。</li>
     </ol>
 
     <h2>改路径</h2>

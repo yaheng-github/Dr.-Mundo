@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import asyncio
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from fakerun.config import config
-from fakerun.drivers import AndroidDriver
+from fakerun.drivers import AndroidDriver, DriverError
 from fakerun.engine import Engine
 from fakerun.events import Broker
 from fakerun.routes import RouteStore
@@ -53,14 +54,27 @@ def main() -> int:
             time.sleep(0.1)
         if eng.snapshot()["state"] != "running":
             raise RuntimeError(eng.snapshot()["error"] or "启动超时")
-        time.sleep(4)
+        time.sleep(1)
+        # 第二个客户端不得接管定位或在断开时停止原会话。
+        other = AndroidDriver(config())
+        try:
+            asyncio.run(other.connect())
+        except DriverError as exc:
+            if "另一电脑会话" not in str(exc):
+                raise
+            print("已拒绝第二个电脑会话")
+        else:
+            raise RuntimeError("另一个会话错误取得控制权")
+        finally:
+            other.clear()
+        time.sleep(3)
         eng.set_speed(4.5)
         time.sleep(4)
         snap = eng.snapshot()
         print("运行统计", snap["stats"])
-        fixes = [line for line in logs() if line not in before and "解析到位置" in line]
-        print("8 秒内收到的定位点", len(fixes))
-        if len(fixes) < 2 or snap["state"] != "running" or snap["stats"]["speed"] < 4:
+        fixes = snap["stats"].get("confirmed_points", 0)
+        print("手机确认的定位点", fixes)
+        if fixes < 2 or snap["state"] != "running" or snap["stats"]["speed"] < 4:
             raise RuntimeError(snap["error"] or "定位点或调速检查失败")
     finally:
         try:
@@ -72,7 +86,7 @@ def main() -> int:
     after = "\n".join(line for line in logs() if line not in before)
     if eng.snapshot()["state"] != "idle" or services():
         raise RuntimeError(eng.snapshot()["error"] or "服务未正常停止")
-    if not all(msg in after for msg in ("成功移除网络测试提供者", "成功移除 GPS 测试提供者")):
+    if not all(msg in after for msg in ("Removed test provider network", "Removed test provider gps")):
         raise RuntimeError("未确认两个测试定位提供者都已移除")
     print("服务已停止，网络和 GPS 测试提供者均已移除")
     return 0

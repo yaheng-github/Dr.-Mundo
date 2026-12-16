@@ -55,7 +55,7 @@ def main():
                      "server.py", "config.yaml", "dist/fakegps-debug.apk",
                      "一键安装.bat", "预览模式.bat", "一键启动.bat",
                      "routes/bupt-main.json", "routes/bupt-shahe.json"]
-            for folder in ("fakerun", "scripts", "tests", "web", "tools", "routes/legacy", "docs/screenshots"):
+            for folder in ("fakerun", "scripts", "tests", "web", "tools", "docs/screenshots"):
                 for path in sorted((ROOT / folder).rglob("*")):
                     if path.is_file() and not {"__pycache__", "platform-tools"}.intersection(path.parts):
                         if path.suffix not in (".pyc", ".zip", ".log"):

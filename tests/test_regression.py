@@ -9,6 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -106,15 +107,79 @@ class ApiTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.TestCase):
-    def test_adb_nonzero_stop(self):
+    def driver(self):
         drv = AndroidDriver(Config())
         drv.serial = "test"
-        drv._started_service = True
-        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "Service stopped\n", "")):
+        return drv
+
+    def test_android_ack_required(self):
+        drv = self.driver()
+        responses = ["Starting service", "Broadcast completed: result=201",
+                     "Broadcast completed: result=200", "Broadcast completed: result=204"]
+        with patch.object(drv, "_run", side_effect=responses) as adb:
+            drv._begin_session()
+            drv.set_location(39, 116)
             drv.clear()
+            drv.clear()
+            self.assertEqual(adb.call_count, 4)
+            for call in adb.call_args_list:
+                self.assertEqual(call.args[:3], ("-s", "test", "shell"))
+                self.assertIn(drv.session, call.args[-1])
+        self.assertEqual(drv.confirmed_points, 1)
+        self.assertRaises(DriverError, drv.set_location, 39, 116)
+
+    def test_failed_point_never_counted(self):
+        for code in (0, 400, 403, 409, 500, 501, 502, 503, 504, 505, 506, 507, 204, -1, None):
+            with self.subTest(code=code):
+                drv = self.driver()
+                drv._started_service = True
+                response = "" if code is None else f"Broadcast completed: result={code}"
+                with patch.object(drv, "_run", return_value=response):
+                    self.assertRaises(DriverError, drv.set_location, 39, 116)
+                self.assertEqual(drv.confirmed_points, 0)
+
+    def test_rejected_client_cannot_stop_owner(self):
+        drv = self.driver()
+        with patch.object(drv, "_shell_cmd", return_value="Starting service"), \
+                patch.object(drv, "_command", return_value=409) as command:
+            with self.assertRaisesRegex(DriverError, "另一电脑"):
+                drv._begin_session()
+            drv.clear()
+            self.assertEqual([c.args[0] for c in command.call_args_list], ["hello"])
+
+    def test_adb_stop_requires_explicit_ack(self):
+        for status, output in ((1, "Service stopped"), (0, ""), (0, "Broadcast completed: result=0"),
+                               (0, "Broadcast completed: result=503"), (0, "Broadcast completed: result=409")):
+            drv = self.driver()
+            drv._started_service = True
+            with patch("subprocess.run", return_value=subprocess.CompletedProcess([], status, output, "")):
+                self.assertRaises(DriverError, drv.clear)
+
+    def test_adb_error_hides_location_and_session(self):
+        drv = self.driver()
         drv._started_service = True
-        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "disconnected")):
-            self.assertRaises(DriverError, drv.clear)
+        error = subprocess.CompletedProcess([], 1, drv.session + " --es lat 39.0000000", "")
+        with patch("subprocess.run", return_value=error), self.assertRaises(DriverError) as cm:
+            drv.set_location(39, 116)
+        self.assertNotIn(drv.session, str(cm.exception))
+        self.assertNotIn("39.0000000", str(cm.exception))
+
+    def test_old_apk_is_rejected(self):
+        drv = self.driver()
+        values = ["test device", "model", "16", "package:" + drv.PKG,
+                  "versionCode=1 minSdk=26", "MOCK_LOCATION: allow"]
+        with patch.object(drv, "_run", side_effect=values):
+            result = drv.probe()
+        self.assertFalse(result["ready"])
+        self.assertIn("旧版", result["problems"][0])
+
+    def test_apk_contains_only_pc_receiver(self):
+        with ZipFile(ROOT / "dist" / "fakegps-debug.apk") as apk:
+            self.assertFalse(any(p.lower().endswith(".kml") for p in apk.namelist()))
+            dex = b"".join(apk.read(p) for p in apk.namelist() if p.endswith(".dex"))
+            self.assertIn(AndroidDriver.ACTION.encode(), dex)
+            for obsolete in (b"FakeGPSActivity", b"com.langqi.fakegps.MOCK_LOCATION", b"three_km"):
+                self.assertNotIn(obsolete, dex)
 
     def test_silent_tunnel_has_deadline(self):
         real = subprocess.Popen

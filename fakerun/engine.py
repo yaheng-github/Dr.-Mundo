@@ -182,6 +182,7 @@ class Engine:
                   f"中心速度 {self._speed:.2f} m/s，位置扰动 ±{jitter} m，速度扰动 ±{noise * 100:.0f}%")
 
         connected = False
+        failed = False
         try:
             info = await driver.connect()
             connected = True
@@ -193,6 +194,9 @@ class Engine:
             extra = info.get("version") or info.get("serial") or ""
             self._log(f"已连接：{info.get('name')}" + (f"（{extra}）" if extra else ""))
             await self._loop(driver, speed_jitter, dt, accuracy, altitude)
+        except Exception:
+            failed = True
+            raise
         finally:
             # 直到旧连接完全关闭才允许下次启动。清理失败也要通知用户。
             try:
@@ -200,7 +204,9 @@ class Engine:
                 if connected:
                     self._log("预览已停止" if self.dry_run else "已停止模拟定位")
             except Exception as exc:
-                raise EngineError(f"恢复定位失败，请检查设备：{exc}") from exc
+                self._log(f"未能确认手机已停止，请检查设备：{exc}")
+                if not failed:
+                    raise EngineError(f"未能确认手机已停止：{exc}") from exc
             finally:
                 await driver.aclose()
 
@@ -227,14 +233,13 @@ class Engine:
             last = now
             moving += step
             v = speed * speed_jitter.factor(moving)
-            with self._lock:
-                self._s += v * step
-                s = self._s
+            s = self._s + v * step
             smp = self._walker.sample(s)
             driver.set_location(smp.lat, smp.lng, speed=v, bearing=smp.heading,
                                 accuracy=accuracy, altitude=altitude)
 
             with self._lock:
+                self._s = s
                 self._stats = {
                     "distance": round(s, 1),
                     "moving_time": round(moving, 1),
@@ -249,6 +254,8 @@ class Engine:
                     "heading": round(smp.heading, 1),
                     "route_length": round(self._walker.total, 1),
                 }
+                if driver.name == "android":
+                    self._stats["confirmed_points"] = driver.confirmed_points
             if now - last_emit >= 0.4:
                 last_emit = now
                 self._publish_stats()

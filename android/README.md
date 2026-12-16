@@ -1,50 +1,21 @@
-# dlut-FakeRun
+# FakeGPS 电脑控制版
 
-内置了 dlut 的操场路径 可以模拟校园跑 随时更改速度
+手机端沿用原包名 `com.langqi.fakegps`，从 v1.0.3 起只接收配套电脑程序发送的定位点。旧版独立运行页、内置路线和旧广播接收入口已移除。上游项目为 [LangQi99/dlut-FakeRun](https://github.com/LangQi99/dlut-FakeRun)，来源和授权说明见仓库根目录。
 
-> [!CAUTION]
-> 本项目仅供娱乐，请合理使用。
+## 使用
 
-## 使用方式
+1. 用新版离线包更新电脑程序和 APK。打开 FakeGPS，允许使用期间访问精确位置。
+2. 打开系统定位，在开发者选项中将模拟位置应用设为 FakeGPS。在电脑端检测设备并启动。
+3. 手机可以查看本次已核验的点数，或点「停止本次模拟」并确认。正常结束时在电脑端停止。
 
-- **真机环境：**
+## 会话和核验
 
-  - 推荐 Android 11 及以上，无需 root
-  - 1. 启用 `开发者选项`
-  - 2. 在 `选择位置模拟信息应用` 中选择该应用
-  - 3. 点击开始直接运行模拟
-  - 推荐使用 `悬浮窗`方式前台运行，后台运行可能会不稳定。
-  - 支持 `小米运动健康`、`华为运动健康`等，**但不支持 `Keep`**。
+服务和运行时广播接收器要求发送方有 Android 的 DUMP 权限。第一个电脑会话获得控制权，后来的连接不能接管当前会话。手机端核对 GPS 和网络定位读回的时间戳、模拟标记与坐标，下次更新前再次核对上一点。系统融合定位缓存只用于本机显示对比结果，不影响计数。
 
-- **模拟器环境：**
+GPS 或网络写入失败分别返回 501、502，读回失败为 504、505，更新之间发生变化或不可读为 506、507。403 表示权限不足，409 表示会话冲突，503 表示清理失败。无新点默认约 12 秒后清理，较长刷新间隔按 2.5 倍间隔等待，上限 150 秒。
 
-  - 推荐使用 `BlueStacks 5 China`，选择 Android 11 系统。
-  - 主流模拟器 **无需配置** 点击开始直接运行模拟
-  - 支持 `Keep`、`小米运动健康`等运动健康 App。
+## 构建和测试
 
-## 自定义路径
+用 JDK 17 和 Android SDK 34 运行 `gradlew.bat assembleDebug`。升级安装要求签名一致。源码仓库不含签名私钥。
 
-[https://github.com/LangQi99/dlut-FakeRun/blob/main/app/src/main/res/raw/three_km.kml](https://github.com/LangQi99/dlut-FakeRun/blob/main/app/src/main/res/raw/three_km.kml) 可以参考此文件 在 `google earth` 中自行绘制你自己需要的路径
-
-后续可能会考虑更方便的方式
-
-<p align="center">
-  <img src="image/README/1763449725545.png" alt="1763449725545" width="45%" style="display:inline-block; vertical-align:top;"/>
-  <img src="image/README/1763449799016.png" alt="1763449799016" width="45%" style="display:inline-block; vertical-align:top;"/>
-</p>
-
----
-
-## PC 控制模式（FakeRun Hub 使用）
-
-本目录的工程在 FakeRun Hub 里作为"安卓端"使用：电脑通过 adb 拉起 `LocationMockService`，
-再用 `am broadcast` 把点位逐个发给它。为了让 adb 能启动这个服务，Manifest 里把它改成了
-`android:exported="true"`（原工程是 `false`）。
-
-在电脑上跑起来之前，手机需要：
-
-1. 用 Android Studio 打开本目录，编译并安装到手机（需要 JDK + Android SDK）
-2. 打开「开发者选项 → 选择模拟位置信息应用」，选 FakeGPS
-3. 给 App 授予定位权限
-
-App 自己的界面功能不变；电脑端控制时不需要在手机上点「开始」。
+在专用 Android 测试设备上安装 APK 并授予精确位置权限后，从仓库根目录运行 `python tests/android_e2e.py`。测试会临时调整 FakeGPS 的模拟位置授权并在退出时恢复。
